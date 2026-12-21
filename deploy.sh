@@ -6,7 +6,9 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 ADB=(adb)
 [ -z "${ADB_SERIAL:-}" ] || ADB+=( -s "$ADB_SERIAL" )
 
-for file in bridge/uac2bridge usb-dac.sh usb-dac-service.sh ZX-DAC.apk; do
+APK_PATH="${APK_PATH:-$DIR/ZX-DAC.apk}"
+[ -f "$APK_PATH" ] || { echo "missing APK: $APK_PATH" >&2; exit 1; }
+for file in bridge/uac2bridge usb-dac.sh usb-dac-service.sh; do
   [ -f "$DIR/$file" ] || { echo "missing release artifact: $file" >&2; exit 1; }
 done
 
@@ -30,6 +32,6 @@ done
   chmod 0755 /data/adb/service.d/usb-dac-service.sh
   touch /data/adb/usbdac.autostart
 '"
-"${ADB[@]}" install -r "$DIR/ZX-DAC.apk"
+"${ADB[@]}" install -r "$APK_PATH"
 
 echo "installed. Reboot the ZX500, open ZX DAC once, and grant it root in KernelSU."

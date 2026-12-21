@@ -4,7 +4,7 @@
     <string name="subtitle">hi-res USB-DAC 控制</string>
 
     <string name="section_usb_mode">USB 模式</string>
-    <string name="section_max_volume">最大音量上限</string>
+    <string name="section_max_volume">音量上限</string>
     <string name="btn_dac">DAC 模式</string>
     <string name="btn_mtp">MTP / 普通</string>
     <string name="btn_refresh">刷新状态</string>
@@ -30,9 +30,29 @@
     <string name="volume_muted">静音 (%1$s)</string>
     <string name="value_none">—</string>
 
-    <string name="maxvol_label">电脑音量最大可到 %1$d / %2$d（%3$s dB）</string>
+    <string name="maxvol_label">音量上限 %1$d / %2$d（%3$.1f dB）</string>
+    <string name="maxvol_edit">修改</string>
+    <string name="maxvol_range">请输入 1 到 %1$d 的整数</string>
+    <string name="maxvol_hint">下次进入 DAC 模式时生效。</string>
+    <string name="maxvol_active">当前生效的上限为 %1$d</string>
     <string name="maxvol_applied">上限已设为 %1$d，下次进入 DAC 模式生效</string>
     <string name="maxvol_failed">设置失败：%1$s</string>
+
+    <string name="charge_title">DAC 充电保护</string>
+    <string name="charge_custom">自定义恢复电量</string>
+    <string name="charge_stop">充电上限 %1$d%%</string>
+    <string name="charge_resume">降至 %1$d%% 时恢复充电</string>
+    <string name="charge_unlimited">由系统正常充电，不限制电量</string>
+    <string name="charge_summary">DAC · 充至 %1$d%% 暂停，降至 %2$d%% 恢复</string>
+    <string name="charge_off">DAC · 100%（不限制充电）</string>
+    <string name="charge_unsupported">充电保护需要更新内核和控制脚本。</string>
+    <string name="charge_mismatch">实际充电限制与设置不一致，请重新应用。</string>
+    <string name="charge_failed">设置充电保护失败 · %1$s</string>
+    <string name="charging">正在充电</string>
+    <string name="discharging">电池供电</string>
+    <string name="full">已充满</string>
+    <string name="not_charging">未充电</string>
+    <string name="charge_paused">已按上限暂停充电</string>
 
     <string name="dac_entered">已进入 DAC 模式，如未识别请拔插 USB</string>
     <string name="dac_failed">进入 DAC 失败: %1$s</string>

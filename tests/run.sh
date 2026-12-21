@@ -2,6 +2,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 sh tests/headphone-route-test.sh
+sh tests/charge-limit-test.sh
 tmp=$(mktemp -d)
 trap 'rm -f "$tmp/drift-test" "$tmp/resampler-test"; rmdir "$tmp"' EXIT
 for test in drift-test resampler-test; do

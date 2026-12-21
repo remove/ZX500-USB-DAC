@@ -32,9 +32,29 @@
     <string name="volume_muted">muted (%1$s)</string>
     <string name="value_none">—</string>
 
-    <string name="maxvol_label">Computer can reach %1$d / %2$d (%3$s dB)</string>
+    <string name="maxvol_label">Ceiling %1$d / %2$d (%3$.1f dB)</string>
+    <string name="maxvol_edit">Edit</string>
+    <string name="maxvol_range">Enter a whole number from 1 to %1$d</string>
+    <string name="maxvol_hint">Applies the next time DAC mode starts.</string>
+    <string name="maxvol_active">Active ceiling is %1$d</string>
     <string name="maxvol_applied">Ceiling set to %1$d, effective the next time DAC mode starts</string>
     <string name="maxvol_failed">Could not set it: %1$s</string>
+
+    <string name="charge_title">DAC charge protection</string>
+    <string name="charge_custom">Customize resume level</string>
+    <string name="charge_stop">Charge limit %1$d%%</string>
+    <string name="charge_resume">Resume charging at %1$d%%</string>
+    <string name="charge_unlimited">Normal system charging, no limit</string>
+    <string name="charge_summary">DAC · Pause at %1$d%%, resume at %2$d%%</string>
+    <string name="charge_off">DAC · 100% (no charge limit)</string>
+    <string name="charge_unsupported">Charge protection requires the updated kernel and control script.</string>
+    <string name="charge_mismatch">Charge limits do not match the saved settings. Apply them again.</string>
+    <string name="charge_failed">Could not set charge limits · %1$s</string>
+    <string name="charging">Charging</string>
+    <string name="discharging">On battery</string>
+    <string name="full">Full</string>
+    <string name="not_charging">Not charging</string>
+    <string name="charge_paused">Charging paused by limit</string>
 
     <string name="dac_entered">In DAC mode. Replug the cable if the computer does not notice.</string>
     <string name="dac_failed">Could not enter DAC mode: %1$s</string>

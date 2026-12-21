@@ -4,6 +4,7 @@
 #   usb-dac.sh dac                 enable autostart + bring up the DAC now
 #   usb-dac.sh mtp                 clear DAC autostart (reboot to restore MTP/adb)
 #   usb-dac.sh off                 tear down now (reboot still needed to restore USB)
+#   usb-dac.sh chargelimit off | <stop> <resume>
 #   usb-dac.sh status | appstatus
 G=/config/usb_gadget/g1
 UDC=ci_hdrc.0
@@ -117,6 +118,75 @@ write_attr_checked(){
   [ "$(cat "$1" 2>/dev/null)" = "$2" ]
 }
 
+# DAC-only battery protection. Sony's diagnostic VBUS override disconnects
+# input power, so never use it as a fallback on older kernels.
+CHARGE_FILE=/data/adb/usbdac.charge
+CHARGER=/sys/class/power_supply/bq25898-charger
+CHARGE_NODE=$CHARGER/device/dac_charge_limits
+BATTERY=/sys/class/power_supply/max1704x_battery
+
+valid_charge(){
+  case "$1" in
+    0:0) return 0;;
+    [5-9][0-9]:[4-9][0-9])
+      [ "${1%:*}" -le 95 ] && [ "${1#*:}" -le "$((${1%:*} - 5))" ];;
+    *) return 1;;
+  esac
+}
+read_charge(){
+  saved=$(cat "$CHARGE_FILE" 2>/dev/null)
+  valid_charge "$saved" || saved=0:0
+  printf '%s\n' "$saved"
+}
+apply_charge(){
+  [ -e "$CHARGE_NODE" ] || { [ "$1" = 0:0 ]; return; }
+  [ "$(cat "$CHARGE_NODE" 2>/dev/null)" = "$1" ] ||
+    write_attr_checked "$CHARGE_NODE" "$1"
+}
+dac_running(){
+  [ "$(getprop sys.usb.config)" = none ] && bridge_pid >/dev/null 2>&1
+}
+set_charge(){
+  case "$#:${1:-}" in
+    1:off) requested=0:0;;
+    2:*) requested="$1:$2";;
+    *) requested=invalid;;
+  esac
+  valid_charge "$requested" || {
+    echo "usage: chargelimit off | <stop 50..95> <resume 40..stop-5>" >&2; return 1;
+  }
+  previous=$(cat "$CHARGE_NODE" 2>/dev/null)
+  valid_charge "$previous" && [ -w "$CHARGE_NODE" ] || {
+    echo "ERROR: charge limit kernel interface unavailable" >&2; return 1;
+  }
+  target=0:0
+  if dac_running; then target=$requested; fi
+  if ! apply_charge "$target"; then
+    apply_charge "$previous" || echo "ERROR: charge rollback failed" >&2
+    echo "ERROR: cannot apply charge limits" >&2; return 1
+  fi
+  if [ "$(read_charge)" != "$requested" ]; then
+    if ! (umask 077; mkdir -p "${CHARGE_FILE%/*}" &&
+          printf '%s\n' "$requested" > "$CHARGE_FILE.$$" &&
+          mv -f "$CHARGE_FILE.$$" "$CHARGE_FILE"); then
+      rm -f "$CHARGE_FILE.$$"
+      apply_charge "$previous" || echo "ERROR: charge rollback failed" >&2
+      echo "ERROR: cannot save charge limits" >&2; return 1
+    fi
+  fi
+  echo "CHARGE=$requested"
+}
+charge_status(){
+  active=$(cat "$CHARGE_NODE" 2>/dev/null)
+  echo "BATTERY=$(cat "$BATTERY/capacity" 2>/dev/null)"
+  echo "BATTERYSTATUS=$(cat "$BATTERY/status" 2>/dev/null)"
+  echo "CHARGE=$(read_charge)"
+  if valid_charge "$active" && [ -w "$CHARGE_NODE" ]; then
+    echo "CHARGEACTIVE=$active"
+    echo "ICHG=$(cat "$CHARGER/constant_charge_current" 2>/dev/null)"
+  fi
+}
+
 # Unbind is the safety boundary for every failed start. Retry transient configfs
 # failures and verify the UDC attribute is truly empty; merely suppressing echo's
 # error can leave a live host endpoint after its bridge has been killed.
@@ -135,6 +205,7 @@ unbind_udc(){
 # safe state: no bridge and no bound UAC gadget. Never leave the host streaming
 # into a bound function with no consumer. Callers print the reason and return.
 abort_start(){
+  apply_charge 0:0 || echo "WARNING: cannot restore charging" >&2
   kill_bridges
   if unbind_udc; then
     clear_links
@@ -294,6 +365,7 @@ on(){
   fi
   echo "USB-DAC ON: ${RATE}Hz/24bit amp=$AMP UDC=$(cat "$G/UDC") bridge=$BPID"
   clear_failure
+  apply_charge "$(read_charge)" || echo "WARNING: charge limit unavailable" >&2
   restart_adbd_tcp_after_gadget
   return 0
 }
@@ -307,6 +379,7 @@ off(){
     return 1
   fi
   kill_bridges
+  apply_charge 0:0 || echo "WARNING: cannot restore charging" >&2
   clear_links; rmdir "$G/functions/uac2.0" 2>/dev/null
   # Restore Android's own USB choice rather than forcing adb on: with debugging
   # disabled that used to leave an adb interface with no daemon behind it.
@@ -316,7 +389,8 @@ off(){
 }
 
 appstatus(){
-  if [ "$(getprop sys.usb.config)" = "none" ] && bridge_pid >/dev/null 2>&1; then MODE=DAC; else MODE=MTP; fi
+  if dac_running; then MODE=DAC; else MODE=MTP; fi
+  charge_status
   R=$(cat "$G/functions/uac2.0/c_srate" 2>/dev/null)
   if [ -z "$R" ] || [ "$MODE" = MTP ]; then R=48000; fi
   [ -f "$FLAG" ] && AS=1 || AS=0
@@ -365,9 +439,10 @@ case "${1:-status}" in
         { echo "ERROR: cannot persist maxvol" >&2; exit 1; }
     fi
     echo "MAXVOL=$NV (applies when DAC mode next starts)";;
+  chargelimit) shift; set_charge "$@" || exit 1;;
   appstatus) appstatus;;
   status)
     echo "bridge=$(bridge_pid) drift=fine"; echo "config=$(getprop sys.usb.config)"; echo "UDC=$(cat "$G/UDC" 2>/dev/null)"
     cat /proc/asound/cards 2>/dev/null | grep -E "UAC2|cxd";;
-  *) echo "usage: $0 on|dac|mtp|off|status|appstatus|maxvol <1-$MAXVOL_LIMIT>" >&2; exit 1;;
+  *) echo "usage: $0 on|dac|mtp|off|status|appstatus|chargelimit off|chargelimit <stop> <resume>|maxvol <1-$MAXVOL_LIMIT>" >&2; exit 1;;
 esac

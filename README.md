@@ -103,6 +103,8 @@ Open **KernelSU** on the player and grant root access to **shell**.
 
 ### 5. Deploy the app and startup service
 
+**Upgrading from 1.1** requires a one-time reinstall if the signing certificate differs. ZX DAC 1.4 uses a new signing key. Uninstall the older ZX DAC (`com.zx.dac`) before deploying, then grant root again. Uninstalling clears private app data and preserves the volume ceiling and charge settings in `/data/adb/`.
+
 ```bash
 ./deploy.sh
 ```
@@ -127,7 +129,21 @@ A directly connected Mac may keep showing the previous USB device when the Walkm
 
 ### Volume ceiling
 
+Tap **Edit** next to the volume ceiling, enter a whole number from 1 to 120, check the dB preview and tap **OK**. The app also shows the active ceiling when it differs from the saved value.
+
 The default ceiling is **100** on Sony's 0–120 scale (−10 dB). Each step is 0.5 dB and 120 is full scale. Changes apply the next time DAC mode starts. If the player's current volume exceeds the ceiling, startup resets it to 30% of the ceiling, with a minimum of 1.
+
+### DAC charge protection (experimental)
+
+In **DAC charge protection**, drag the slider or tap **50%, 60%, 70%, 80%, 90% or 100%**, then tap **OK**. The default 100% setting uses normal system charging. Other steps resume five percentage points below the ceiling by default, for example 70% to pause and 65% to resume. Select **Customize resume level** to lower the resume point to as little as 40%. The controller saves both in `/data/adb/usbdac.charge`. They apply in DAC mode. Stopping DAC or rebooting into MTP restores the system policy. Selecting MTP for the next boot leaves protection on for the current DAC session.
+
+While awake with input power and protection enabled, the charger thread checks the gauge on events and about every 15 seconds. At the ceiling it sets BQ25898 `ICHG=0`, preserving USB input and Sony thermal controls. It does not force discharge above the limit. The battery can still supplement a weak USB supply. A gauge read failure returns control to Sony.
+
+On the NW-ZX505 (4.04.00 CHN) at 100% battery, disabling and re-enabling protection during a 384 kHz silent stream changed `ICHG` from 0 to 960 mA and back to 0. The USB input limit stayed at 1.5 A. Capture and playback continued without restarting. Natural crossings of both thresholds and long-term battery current remain unverified.
+
+The bundled [ZX DAC 1.4](ZX-DAC.apk) includes the charge controls. They require the updated [control script](usb-dac.sh) and a kernel built with the [charge patch](kernel/zx500-charge-limit.patch). Older kernels lack this feature.
+
+In `appstatus`, `CHARGE` is the saved stop:resume pair and `CHARGEACTIVE` is the kernel setting. `0:0` means disabled. Refresh to see the latest battery status. `ICHG` is the programmed charge current in µA, not a measurement of battery current.
 
 ### Player commands
 
@@ -140,6 +156,8 @@ su -c 'sh /data/local/tmp/usb-dac.sh dac'         # enter DAC mode, and at every
 su -c 'sh /data/local/tmp/usb-dac.sh mtp'         # ordinary USB from the next boot
 su -c 'sh /data/local/tmp/usb-dac.sh off'         # stop now
 su -c 'sh /data/local/tmp/usb-dac.sh maxvol 100'  # volume ceiling, 1–120
+su -c 'sh /data/local/tmp/usb-dac.sh chargelimit 70 65'  # pause at 70%, resume at 65%
+su -c 'sh /data/local/tmp/usb-dac.sh chargelimit off'    # disable protection
 ```
 
 In `appstatus`, check `HOSTRATE` for the active capture rate. `RATE` can still show the initial 48000 Hz. `MAXVOLACTIVE` shows the ceiling currently in effect. `LASTERROR` records the most recent startup failure across reboots.

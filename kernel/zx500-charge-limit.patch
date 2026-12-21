@@ -1,0 +1,167 @@
+diff --git a/drivers/power/supply/bq25898_icx_charger.c b/drivers/power/supply/bq25898_icx_charger.c
+--- a/drivers/power/supply/bq25898_icx_charger.c
++++ b/drivers/power/supply/bq25898_icx_charger.c
+@@ -660,6 +660,8 @@
+ 	bool				watchdog_clear;  /* TC */
+ 	bool				temp_poll;	 /* ST */
+ 	bool				vbus_boost_trip; /* TC */
++	unsigned int			dac_stop, dac_resume; /* ST */
++	bool				dac_paused; /* TC */
+ 	bool				ichg_down_new;	 /* TC */
+ 	bool				vreg_down_new;	 /* TC */
+ 	bool				ichg_down_current; /* TC */
+@@ -1295,6 +1297,12 @@
+ 			field_write = F_VREG;
+ 		}
+ 
++		/* BQ25898 REG04: ICHG=0 disables charging. Leave VBUS,
++		 * CHG_CONFIG, USB current negotiation and thermal limits alone.
++		 */
++		if (field_write == F_ICHG && bq->dac_paused)
++			val = 0;
++
+ 		ret = bq25898_field_write(bq, field_write, val);
+ 		result = result ? result : ret;
+ next_field:
+@@ -1405,6 +1413,10 @@
+ 			 */
+ 			field_read = F_VREG;
+ 		}
++
++		/* Match both normal and warm ICHG overrides above. */
++		if (field_read == F_ICHG && bq->dac_paused)
++			exp_val = 0;
+ 
+ 		ret = bq25898_field_read(bq, field_read);
+ 		if (ret < 0) {
+@@ -3571,6 +3583,41 @@
+ 	up(&(bq->sem_this));
+ }
+ 
++/* The charger thread owns the latch. Release to Sony's normal policy
++ * when the gauge is unavailable, during battery recovery or without input.
++ */
++static bool dac_should_pause(unsigned int stop, unsigned int resume,
++			     int soc, bool paused)
++{
++	if (!stop || soc < 0 || soc > 100)
++		return false;
++	return paused ? soc > (int)resume : soc >= (int)stop;
++}
++
++static void bq25898_dac_work(struct bq25898_device *bq)
++{
++	union power_supply_propval val;
++	unsigned int stop, resume;
++	bool paused;
++	int soc = -1;
++
++	down(&bq->sem_this);
++	stop = bq->dac_stop;
++	resume = bq->dac_resume;
++	up(&bq->sem_this);
++
++	if (stop && bq->state.pg_current && !bq->dead_battery &&
++	    bq->state.vbus_current != REG0B_VBUS_STAT_OTG &&
++	    !max1704x_get_property_proxy(POWER_SUPPLY_PROP_CAPACITY, &val))
++		soc = val.intval;
++
++	paused = dac_should_pause(stop, resume, soc, bq->dac_paused);
++	if (paused != bq->dac_paused) {
++		bq->dac_paused = paused;
++		bq->cc_force_config = true;
++	}
++}
++
+ static int bq25898_charger_thread(void *arg)
+ {	struct bq25898_device *bq = arg;
+ 
+@@ -3615,6 +3662,8 @@
+ 		bq25898_soft_full_timeout(bq);
+ 		bq25898_resumed_timer_timeout(bq);
+ 		bq25898_diag_vbus_timeout(bq);
++		if (READ_ONCE(bq->dac_stop) && bq->state.pg_current)
++			bq25898_timeout_update(bq, 15000);
+ 
+ 		if (bq25898_state_fault_current(bq)) {
+ 			/* some fault happen. */
+@@ -3786,6 +3835,7 @@
+ 		}
+ 
+ 		bq25898_charge_i_v_down_work(bq);
++		bq25898_dac_work(bq);
+ 
+ 		if ((bq->cc_new == bq->cc_current) &&
+ 		    (bq->ichg_down_new == bq->ichg_down_current) &&
+@@ -4615,7 +4665,55 @@
+ 
+ 
+ 
++/* One write changes both percentages atomically. 0:0 restores stock. */
++static ssize_t dac_charge_limits_show(struct device *dev,
++		struct device_attribute *attr, char *buf)
++{
++	struct bq25898_device *bq = dev_get_drvdata(dev);
++	ssize_t len;
++
++	down(&bq->sem_this);
++	len = scnprintf(buf, PAGE_SIZE, "%u:%u\n", bq->dac_stop, bq->dac_resume);
++	up(&bq->sem_this);
++	return len;
++}
++
++static bool dac_valid_limits(unsigned int stop, unsigned int resume)
++{
++	return (!stop && !resume) || (stop >= 50 && stop <= 95 &&
++				     resume >= 40 && resume <= stop - 5);
++}
++
++static ssize_t dac_charge_limits_store(struct device *dev,
++		struct device_attribute *attr, const char *buf, size_t size)
++{
++	struct bq25898_device *bq = dev_get_drvdata(dev);
++	unsigned int stop, resume;
++	char extra;
++
++	if (sscanf(buf, "%2u:%2u %c", &stop, &resume, &extra) != 2 ||
++	    !dac_valid_limits(stop, resume))
++		return -EINVAL;
++
++	/* Use the existing synchronous sysfs rendezvous. No diagnostic
++	 * mode or input-current override is requested.
++	 */
++	down(&bq->sem_diag);
++	down(&bq->sem_this);
++	WRITE_ONCE(bq->dac_stop, stop);
++	bq->dac_resume = resume;
++	up(&bq->sem_this);
++	set_bit(CHARGER_EVENT_SYNC_DIAG, &bq->charger_event);
++	bq25898_charger_thread_wake(bq);
++	wait_for_completion(&bq->charger_sync_diag);
++	up(&bq->sem_diag);
++	return size;
++}
++static DEVICE_ATTR(dac_charge_limits, 0600, dac_charge_limits_show,
++		   dac_charge_limits_store);
++
+ static struct attribute *bq25898_attributes[] = {
++	&dev_attr_dac_charge_limits.attr,
+ 	&dev_attr_diag_vbus_sink_current.attr,
+ 	&dev_attr_diag_temp.attr,
+ 	&dev_attr_soft_warm_temp_low.attr,
+@@ -6029,6 +6127,15 @@
+ 	client = container_of(bq->dev, struct i2c_client, dev);
+ 	bq25898_charger_thread_stop(bq);
+ 
++	/* A powered-off player has no polling thread to resume charging. */
++	if (bq->dac_paused) {
++		const struct init_field_val *ichg = init_field_val_find(
++			bq->init_data, bq->ichg_down_current ? F_ICHG_WARM : F_ICHG);
++
++		bq->dac_paused = false;
++		if (ichg)
++			bq25898_field_write(bq, F_ICHG, ichg->val);
++	}
+ 	bq25898_adc_config(bq, ADC_CONFIG_STOP);
+ 	if (bq->state.pg_current == 0) {
+ 		/* VBUS is not powered. */

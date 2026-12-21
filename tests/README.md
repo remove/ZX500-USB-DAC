@@ -1,10 +1,25 @@
-# Audio regression tests
+# Regression tests
 
 Run `tests/run.sh` from the project root with a C compiler and ASan/UBSan,
 or use `docker/zxbuild test` after `docker/zxbuild images`. Both commands
 compile the production headers directly. Neither needs a PCM device or a
 tinyalsa checkout. Run `docker/zxbuild bridge` separately to build and check
 the Linux I/O integration against the pinned tinyalsa version.
+
+## DAC charge protection
+
+`sh tests/charge-limit-test.sh` compiles the threshold and hysteresis helpers
+from the kernel patch. The controller tests use temporary files for sysfs
+and saved limits, including a missing node, invalid thresholds, MTP, and a
+failed save. These tests never touch a charger.
+
+For hardware validation, start below the upper threshold on USB power.
+Check `appstatus` and confirm that `ICHG` becomes zero at the upper threshold,
+`online` stays 1, and the UDC stays configured during playback. Verify that
+normal charging returns at the lower threshold, on disable, and after a
+reboot into MTP. Check a cable reconnect, screen-off playback and an
+autostart reboot. A zero current **setting** does not measure the battery
+current. Check the USB input with an external meter for sustained playback.
 
 ## Drift control
 
@@ -59,3 +74,13 @@ all three single-ended jack values, balanced priority, no-jack and antenna
 fallbacks, and single-value output.
 
 Each suite prints `PASS` on success.
+
+## App charge slider
+
+With a JDK, check the six stops, the 100% system-charging command, and custom resume limits.
+
+```sh
+classes=$(mktemp -d)
+javac -d "$classes" app/src/com/zx/dac/ChargeSteps.java tests/ChargeStepsTest.java
+java -ea -cp "$classes" com.zx.dac.ChargeStepsTest
+```

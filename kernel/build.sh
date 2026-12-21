@@ -4,7 +4,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 KERNEL_SRC="${1:?usage: $0 /path/to/kernel_imx [out-dir]}"
 OUT_DIR="${2:-$ROOT/out}"
-PATCH="$ROOT/zx500-usb-dac.patch"
 CONFIG="$ROOT/kernel.config"
 ARCH="${ARCH:-arm64}"
 CROSS_COMPILE="${CROSS_COMPILE:-aarch64-linux-gnu-}"
@@ -31,17 +30,19 @@ else
   git_apply() { git -C "$REPO" apply --directory="${KERNEL_SRC#"$REPO"/}" "$@"; }
 fi
 
-if git_apply --reverse --check "$PATCH" 2>/dev/null; then
-  : # release patch already applied
-else
-  git_apply --check "$PATCH"
-  git_apply "$PATCH"
-fi
+# Existing build volumes may already have just the audio patch.
+for PATCH in "$ROOT/zx500-usb-dac.patch" "$ROOT/zx500-charge-limit.patch"; do
+  if ! git_apply --reverse --check "$PATCH" 2>/dev/null; then
+    git_apply --check "$PATCH"
+    git_apply "$PATCH"
+  fi
+done
 
 # The failure above was invisible because nothing checked the result. Assert on
 # content: c_volume is a configfs attribute only this patch adds, and its absence
 # is exactly what a silently skipped patch looks like.
-if ! grep -q c_volume "$KERNEL_SRC/drivers/usb/gadget/function/f_uac2.c"; then
+if ! grep -q c_volume "$KERNEL_SRC/drivers/usb/gadget/function/f_uac2.c" ||
+   ! grep -q 'DEVICE_ATTR(dac_charge_limits,' "$KERNEL_SRC/drivers/power/supply/bq25898_icx_charger.c"; then
   echo "ERROR: release patch is not present in $KERNEL_SRC after applying it" >&2
   exit 1
 fi
