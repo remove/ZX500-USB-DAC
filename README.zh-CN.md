@@ -12,28 +12,12 @@
 | 播放 | 自动跟随电脑切换采样率，持续补偿两端的时钟偏差 |
 | 实测机型 | NW-ZX505，**4.04.00 国行固件**。其他机型和固件尚未验证 |
 
-[更新现有安装](#只更新音频桥接程序) · [首次安装](#首次安装) · [日常使用](#日常使用) · [播放实测](#播放实测) · [诊断](#诊断)
+[首次安装](#首次安装) · [升级说明](https://github.com/remove/ZX500-USB-DAC/releases/latest) · [日常使用](#日常使用) · [播放实测](#播放实测) · [诊断](#诊断)
 
 > [!WARNING]
 > 从原厂系统首次安装需要解锁引导程序、关闭验证启动并更换内核，期间会**两次清空播放器**。请先备份数据，阅读[安全与恢复](#安全与恢复)。
 >
 > 本项目为非官方改造，与 Sony 无关联。改造可能导致设备无法启动或失去保修。设备损坏和数据丢失风险由使用者承担，详见[许可证](LICENSE)。
-
-## 只更新音频桥接程序
-
-已经安装了[上一版](https://github.com/remove/ZX500-USB-DAC/tree/af3a7fb)？从该版本升级只需更新音频桥接程序 `uac2bridge`。内核、应用、开机设置和音量上限都可以保留，**请跳过首次安装步骤**。
-
-先暂停播放。在新版仓库根目录运行 `adb devices -l`，确认连接的是目标播放器。如果有多台设备，请先用 `export ANDROID_SERIAL=192.168.1.20:5555` 指定目标，将示例地址换成实际序列号或无线 ADB 地址。
-
-```bash
-shasum -a 256 -c SHA256SUMS &&
-mkdir -p bridge/.build &&
-adb pull /data/local/tmp/uac2bridge bridge/.build/uac2bridge.previous &&
-adb push bridge/uac2bridge /data/local/tmp/uac2bridge.new &&
-adb shell 'cd /data/local/tmp && chmod 0755 uac2bridge.new && mv -f uac2bridge.new uac2bridge'
-```
-
-下次启动桥接程序时，新版就会生效。重启播放器，若未开启自启动，再用 **ZX DAC** 进入 DAC 模式。如需回退，把推送命令的源文件换成备份的 `bridge/.build/uac2bridge.previous`，重新执行推送和替换步骤后重启。
 
 ## 首次安装
 

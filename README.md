@@ -12,28 +12,12 @@ Use a **Sony NW-ZX505** as a USB DAC for macOS or Windows 11. Select **ZX500 USB
 | Playback | The bridge follows sample-rate changes and compensates for clock drift automatically. |
 | Tested player | NW-ZX505 running **4.04.00 CHN**. Other firmware and models are unverified. |
 
-[Update an existing installation](#update-the-bridge) · [First installation](#first-installation) · [Daily use](#daily-use) · [Playback measurements](#playback-measurements) · [Diagnostics](#diagnostics)
+[First installation](#first-installation) · [Upgrade instructions](https://github.com/remove/ZX500-USB-DAC/releases/latest) · [Daily use](#daily-use) · [Playback measurements](#playback-measurements) · [Diagnostics](#diagnostics)
 
 > [!WARNING]
 > A first installation from stock firmware unlocks the bootloader, disables verified boot, replaces the kernel and **erases the player twice**. Back up your data and read [Safety and recovery](#safety-and-recovery) before starting.
 >
 > This unofficial modification can leave the player unusable and may void your warranty. Sony has no affiliation with this project. You assume the risk of damage or data loss. See the [license](LICENSE).
-
-## Update the bridge
-
-Already running the [previous release](https://github.com/remove/ZX500-USB-DAC/tree/af3a7fb)? This update changes the audio bridge only. Keep your kernel, app, startup preference and volume ceiling. **Skip the first-install steps.**
-
-Pause playback. From the updated repository root, check that `adb devices -l` lists the intended player. If several devices are connected, select yours with `export ANDROID_SERIAL=192.168.1.20:5555` using its actual serial or Wi-Fi address.
-
-```bash
-shasum -a 256 -c SHA256SUMS &&
-mkdir -p bridge/.build &&
-adb pull /data/local/tmp/uac2bridge bridge/.build/uac2bridge.previous &&
-adb push bridge/uac2bridge /data/local/tmp/uac2bridge.new &&
-adb shell 'cd /data/local/tmp && chmod 0755 uac2bridge.new && mv -f uac2bridge.new uac2bridge'
-```
-
-The new file takes effect when the bridge next starts. Reboot the player, then enable DAC mode in **ZX DAC** if autostart is off. To roll back, repeat the push and replacement steps using the saved `bridge/.build/uac2bridge.previous` as the source.
 
 ## First installation
 
