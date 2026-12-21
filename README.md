@@ -2,88 +2,69 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-Turn a Sony NW-ZX505 into a native UAC2 USB DAC: plug it into a computer and it
-becomes a hi-res sound card, with the sample rate, volume and mute all controlled
-from the computer.
+Use a **Sony NW-ZX505** as a USB DAC for macOS or Windows 11. Select **ZX500 USB-DAC** as the audio output, plug your headphones into the Walkman, and control playback from the computer.
 
-- Appears as a single audio output device named **ZX500 USB-DAC**
-- Stereo 24-bit PCM at 44.1 / 48 / 88.2 / 96 / 176.4 / 192 / 352.8 / 384 kHz
-- Rate, volume and mute chosen on the computer — no replug, nothing to press on
-  the player
-- A configurable ceiling caps how loud the computer can drive the hardware
-- macOS and Windows 11; direct, USB hub and Thunderbolt dock connections
-- Recovers on its own from rate changes, host stalls and stream restarts
-- Android app sounds cannot retune the audio clock while USB playback is running
-- Runs silently: no log files, no periodic writes to flash
+| Feature | What to expect |
+|---|---|
+| USB audio | One USB Audio Class 2 (UAC2) output, stereo 24-bit PCM |
+| Sample rates | 44.1, 48, 88.2, 96, 176.4, 192, 352.8 and 384 kHz |
+| Volume | Host volume and mute control the Sony hardware. Set a ceiling in the ZX DAC app. |
+| Playback | The bridge follows sample-rate changes and compensates for clock drift automatically. |
+| Tested player | NW-ZX505 running **4.04.00 CHN**. Other firmware and models are unverified. |
 
-Audio path: UAC2 adaptive OUT → ALSA capture → `uac2bridge` → Sony `card1`
-playback.
+[Update an existing installation](#update-the-bridge) · [First installation](#first-installation) · [Daily use](#daily-use) · [Playback measurements](#playback-measurements) · [Diagnostics](#diagnostics)
 
-> This is an unofficial modification. It unlocks the bootloader, replaces the
-> kernel and erases the player twice along the way. Read [Safety and
-> recovery](#safety-and-recovery) before you start.
+> [!WARNING]
+> A first installation from stock firmware unlocks the bootloader, disables verified boot, replaces the kernel and **erases the player twice**. Back up your data and read [Safety and recovery](#safety-and-recovery) before starting.
 >
-> **You do this at your own risk.** It is not affiliated with or endorsed by Sony,
-> it voids your warranty, and it can leave the player unusable. The authors accept
-> no responsibility for damage to your device or loss of your data. Nothing here
-> is provided with any warranty — see the licence.
+> This unofficial modification can leave the player unusable and may void your warranty. Sony has no affiliation with this project. You assume the risk of damage or data loss. See the [license](LICENSE).
 
----
+## Update the bridge
 
-## Before you start
+Already running the [previous release](https://github.com/remove/ZX500-USB-DAC/tree/af3a7fb)? This update changes the audio bridge only. Keep your kernel, app, startup preference and volume ceiling. **Skip the first-install steps.**
 
-**Hardware and firmware**
+Pause playback. From the updated repository root, check that `adb devices -l` lists the intended player. If several devices are connected, select yours with `export ANDROID_SERIAL=192.168.1.20:5555` using its actual serial or Wi-Fi address.
 
-- A Sony NW-ZX505 running firmware **4.04.00 CHN**. That is the only combination
-  this has been built and tested on.
+```bash
+shasum -a 256 -c SHA256SUMS &&
+mkdir -p bridge/.build &&
+adb pull /data/local/tmp/uac2bridge bridge/.build/uac2bridge.previous &&
+adb push bridge/uac2bridge /data/local/tmp/uac2bridge.new &&
+adb shell 'cd /data/local/tmp && chmod 0755 uac2bridge.new && mv -f uac2bridge.new uac2bridge'
+```
 
-  Other firmware versions (4.06 International, for example) very likely need
-  nothing more than their own stock `boot.img` — the packer copies your kernel
-  into whatever image you give it — but none of them have been tried, so the
-  checksum below will not match and you would be the first.
+The new file takes effect when the bridge next starts. Reboot the player, then enable DAC mode in **ZX DAC** if autostart is off. To roll back, repeat the push and replacement steps using the saved `bridge/.build/uac2bridge.previous` as the source.
 
-**On your computer**
+## First installation
 
-- Android platform tools — `adb` and `fastboot`
-- **Docker.** All compiling happens inside pinned containers, so you do not need
-  a toolchain of your own. Version 23.0 or newer (older needs
-  `DOCKER_BUILDKIT=1`), and about **5 GB** of free space.
-  On an Intel/AMD machine the image runs emulated; Docker Desktop handles that,
-  a plain Docker Engine needs `docker run --privileged --rm tonistiigi/binfmt
-  --install arm64` once.
+Get the source and the prebuilt player files on your computer.
 
-**The stock boot image — get this first**
+```bash
+git clone https://github.com/remove/ZX500-USB-DAC.git
+cd ZX500-USB-DAC
+shasum -a 256 -c SHA256SUMS
+```
 
-You need Sony's own `boot.img` from firmware 4.04.00 CHN. The build packs your
-new kernel into it, so **without this file you cannot finish step 3.** It is
-Sony's proprietary firmware and is not included here.
+### What you need
 
-Download the unpacked 4.04 CHN fastboot firmware linked from the
-[community guide][walkman] and take `boot.img` out of it. Check it before you
-rely on it:
+- **Player** — NW-ZX505 with 4.04.00 CHN firmware, a USB data cable and a backup of your files.
+- **Computer** — Bash, Git, Python 3, Android platform tools (`adb` and `fastboot`), Docker and about 5 GB of free space. Run the commands from the repository root.
+- **Stock boot image** — Extract `boot.img` from the unpacked 4.04 CHN fastboot firmware linked in the [community guide][walkman]. Sony's proprietary image is not included. Keep a copy for recovery.
+
+Use Docker 23 or later, or set `DOCKER_BUILDKIT=1` on older versions. The build uses Linux ARM64. Docker Desktop supports emulation on Intel/AMD hosts. With a standalone Docker Engine, install ARM64 emulation if needed using `docker run --privileged --rm tonistiigi/binfmt --install arm64`.
+
+Verify the stock image **before erasing the player**. Stop if the hash differs.
 
 ```bash
 shasum -a 256 boot.img
 # e2e398948de76977549d922f8c0891969a3277813e83c75462bbf184c24a193a
 ```
 
-You cannot copy it off the player instead — that would need the root this
-procedure has not produced yet.
+### 1. Unlock the bootloader · data wipe
 
----
+Skip this step if the bootloader is already unlocked.
 
-## Installing
-
-Six steps, in order. Steps 1 and 2 each erase the player, so do them before you
-put any music or settings on it.
-
-### 1. Unlock the bootloader — erases the player
-
-Skip if it is already unlocked.
-
-On the player, open **Settings → About** and tap **Build number** seven times to
-reveal Developer options. In there, turn on **OEM unlocking** and **USB
-debugging**. Connect the cable and accept the authorisation prompt.
+<a id="enable-adb"></a>On the player, open **Settings → About** and tap **Build number** seven times. In **Developer options**, enable **OEM unlocking** and **USB debugging**. Connect the player and accept the USB debugging prompt.
 
 ```bash
 adb reboot bootloader
@@ -91,17 +72,11 @@ fastboot oem unlock          # not `flashing unlock`
 fastboot reboot
 ```
 
-`oem unlock` prints nothing at all while it erases the player — about 80 seconds
-on 4.04.00 CHN, and the [community guide][walkman] reports up to ~500 seconds on
-other devices. **Let it finish; do not unplug.**
+The unlock command can stay silent for about 80 seconds on the tested firmware. The [community guide][walkman] reports up to 500 seconds on other devices. **Wait for it to finish before disconnecting.**
 
-<a id="enable-adb"></a>The erase turns USB debugging off again, so before going
-on: finish the setup wizard, then Settings → About → tap **Build number** seven
-times, turn **USB debugging** back on, and accept the prompt when you reconnect.
+After the wipe, complete Android setup, enable USB debugging again and authorize the computer.
 
-### 2. Disable verified boot — erases the player
-
-A modified kernel will not pass verified boot, so it has to be switched off.
+### 2. Disable verified boot · data wipe
 
 ```bash
 adb reboot bootloader
@@ -109,36 +84,19 @@ fastboot --disable-verity --disable-verification flash vbmeta blank_vbmeta.img
 fastboot reboot
 ```
 
-Both flags are required. `vbmeta` resolves to the active slot on its own.
+Both flags are required. Fastboot resolves `vbmeta` to the active slot. Android may report that it cannot load the system. In recovery, choose **Factory data reset** with the volume keys and confirm with the power button.
 
-The player will now fail to start and land in recovery saying it cannot load
-Android — **this is expected, not a failure.** Choose **factory reset** there
-(volume keys move, power confirms) and it boots normally with verified boot off.
+If the Walkman logo stays on screen for a minute or two, hold the power button to restart into recovery. After the reset, complete setup and [enable USB debugging](#enable-adb) again.
 
-It may instead sit on the Walkman logo looking frozen. That is also expected: if
-nothing has changed after a minute or two, hold power to force a restart, and the
-next attempt reaches recovery within seconds.
-
-Then re-enable USB debugging again, [the same way as before](#enable-adb).
-
-### 3. Build the kernel and pack it
+### 3. Build and pack the kernel
 
 ```bash
-docker/zxbuild all
-```
-
-That builds the container images, clones the kernel source, compiles the kernel
-and the bridge, and runs the resampler test. First run takes a few minutes and
-downloads a few GB; later runs reuse everything.
-
-Then pack your kernel into Sony's boot image:
-
-```bash
+docker/zxbuild all &&
 kernel/pack-boot.py /path/to/boot.img \
   kernel/out/arch/arm64/boot/Image boot-zx500-usb-dac.img
 ```
 
-`/path/to/boot.img` is the stock image you obtained above.
+The first build downloads several GB, compiles the kernel and both bridge binaries, and runs the [audio tests](tests/README.md). Replace `/path/to/boot.img` with the verified stock image path. The packer replaces the kernel while preserving Sony's original ramdisk offset.
 
 ### 4. Flash the kernel and install KernelSU
 
@@ -147,88 +105,49 @@ adb reboot bootloader
 ./flash.sh boot-zx500-usb-dac.img
 ```
 
-`flash.sh` checks the image, confirms the active slot and writes `boot_a` only.
-It never touches vbmeta and never erases anything. Type `flash` when it asks.
+[flash.sh](flash.sh) checks the boot image header and targets `boot_a`. Confirm that the active slot is `a` before typing `flash`. The script reboots the player after flashing.
 
-Root comes from this kernel — `kernel/kernel.config` enables KernelSU, so the
-kernel half is already in the image you just flashed. It needs the **matching**
-manager app; a current KernelSU release targets a much newer kernel half and will
-not connect.
+The kernel includes KernelSU. Install the matching **v0.6.7** manager after Android boots. Check the downloaded APK against the hash below before installing it.
 
 ```bash
-curl -LO https://github.com/tiann/KernelSU/releases/download/v0.6.7/KernelSU_v0.6.7_11210-release.apk
-shasum -a 256 KernelSU_v0.6.7_11210-release.apk
-# 25b117052e972210d9b3dcf826d6a9cbf96bd2ae5e098d622104304d21282dc4
+curl -fLO https://github.com/tiann/KernelSU/releases/download/v0.6.7/KernelSU_v0.6.7_11210-release.apk
+echo '25b117052e972210d9b3dcf826d6a9cbf96bd2ae5e098d622104304d21282dc4  KernelSU_v0.6.7_11210-release.apk' | shasum -a 256 -c - &&
 adb install KernelSU_v0.6.7_11210-release.apk
 ```
 
-Open **KernelSU** on the player and grant root to **shell**. Step 5 will not work
-without it, and this is the one part that cannot be done from the computer.
+Open **KernelSU** on the player and grant root access to **shell**.
 
-### 5. Install the player-side files
+### 5. Deploy the app and startup service
 
 ```bash
 ./deploy.sh
 ```
 
-For Wi-Fi adb or when several devices are attached:
+For Wi-Fi ADB or multiple devices, use `ADB_SERIAL=192.168.1.20:5555 ./deploy.sh` with your player's address or serial. This installs the bridge, control script, boot service and app, and enables DAC mode at boot. Restart the player.
 
-```bash
-ADB_SERIAL=192.168.1.20:5555 ./deploy.sh
-```
+### 6. Grant the app root and check playback
 
-This copies the bridge, the control script, the boot service and the app onto the
-player, and switches on "enter DAC mode at boot". Reboot when it finishes.
+Open **ZX DAC** and grant it root access in KernelSU. Select **ZX500 USB-DAC** on the computer, start at low volume and play a track. Check that the app shows the selected sample rate.
 
-### 6. Grant the app root
+## Daily use
 
-Open **ZX DAC** on the player once and grant it root in KernelSU.
+- **macOS** — Select the output in Sound settings. Choose the sample rate in Audio MIDI Setup.
+- **Windows 11** — Select the output and format in Sound settings.
+- **On the Walkman** — Use **ZX DAC** to check the host settings, change the volume ceiling or select ordinary USB file transfer (MTP) for the next boot.
 
-Done — the player is a USB DAC. It enters DAC mode automatically on every boot.
+The player automatically reopens both audio devices after a rate change or stream failure. You can switch formats without reconnecting the cable. Android notification sounds cannot retune the DAC clock during USB playback. The production bridge writes no periodic logs to flash.
 
----
+### If the DAC is missing on a Mac
 
-## Using it
-
-Choose the sample rate, volume and mute **on the computer**; nothing needs to be
-touched on the player. On macOS that is Audio MIDI Setup or Sound settings, on
-Windows the Sound settings.
-
-The **ZX DAC** app switches between DAC mode and ordinary USB (MTP), shows what
-the computer has selected, and sets the volume ceiling.
-
-### If the computer does not notice the DAC
-
-Connected through a USB hub or a monitor dock, the computer picks the DAC up by
-itself. Plugged **straight into a Mac it usually does not**: the player is
-working and streaming, but the computer still shows the previous device and no
-new audio output. Either of these avoids it:
-
-- **Connect the cable after the player has finished booting** — a fresh
-  connection always works, and this is the easiest habit.
-- If the cable was already plugged in, unplug it and plug it back in once.
-
-The player swaps its USB identity in place while running; a hub reports that as a
-port change, while a directly attached port often does not notice at all. Root
-cause not established.
+A directly connected Mac may keep showing the previous USB device when the Walkman switches modes. Wait for the player to finish booting, then reconnect the cable once. A USB hub or Thunderbolt dock also worked in testing.
 
 ### Volume ceiling
 
-The computer's volume slider runs from silent up to a ceiling you choose, one
-step per 0.5 dB. The ceiling is what decides how loud USB playback can get. It
-defaults to **100** on Sony's 0–120 scale (−10 dB); 120 is full scale.
+The default ceiling is **100** on Sony's 0–120 scale (−10 dB). Each step is 0.5 dB and 120 is full scale. Changes apply the next time DAC mode starts. If the player's current volume exceeds the ceiling, startup resets it to 30% of the ceiling, with a minimum of 1.
 
-Set it in the app, or:
+### Player commands
 
-```bash
-adb shell su -c 'sh /data/local/tmp/usb-dac.sh maxvol 100'
-```
-
-It takes effect the next time DAC mode starts. If the player's own volume is
-above the ceiling when DAC mode starts, it comes up at 30% of the ceiling instead,
-so playback never begins unexpectedly loud.
-
-### Commands on the player
+Run these in a shell on the player, for example after `adb shell`.
 
 ```sh
 su -c 'sh /data/local/tmp/usb-dac.sh status'
@@ -239,41 +158,70 @@ su -c 'sh /data/local/tmp/usb-dac.sh off'         # stop now
 su -c 'sh /data/local/tmp/usb-dac.sh maxvol 100'  # volume ceiling, 1–120
 ```
 
-`appstatus` also prints `LASTERROR`. If DAC mode ever fails to start, the reason
-is recorded there and survives the reboot.
+In `appstatus`, check `HOSTRATE` for the active capture rate. `RATE` can still show the initial 48000 Hz. `MAXVOLACTIVE` shows the ceiling currently in effect. `LASTERROR` records the most recent startup failure across reboots.
 
-### Diagnostics
+## Playback measurements
 
-`bridge/uac2bridge-diag` is the same program with 10-second statistics on stderr.
-Copy it over `/data/local/tmp/uac2bridge` and run it **by hand**, having stopped
-the running bridge first, with stderr sent somewhere volatile such as `/dev`.
-Starting it through `usb-dac.sh` produces no statistics: the launcher discards
-the bridge's output so that playback never writes to flash. An optional `-1` or
-`+1` argument forces a drift correction direction. Put the normal bridge back
-afterwards.
+The USB host and the DAC have independent clocks. At 384 kHz, a 21 ppm difference amounts to about eight frames per second. Over time, even that small mismatch can empty one audio buffer or fill the other.
 
----
+The bridge now monitors **both capture and playback**. It adjusts the correction rate continuously and preserves the original samples in ordinary 512-frame blocks. When a correction is needed, it spreads one extra or one fewer input frame over 8–12 ms.
 
-## How it is built
+We compared two builds of the new drift controller on the same NW-ZX505 at **384 kHz, 24-bit stereo**. The baseline used scalar FIR interpolation and normal scheduling. The optimized build precomputes coefficients, uses ARM64 NEON and raises the PCM thread's priority.
 
-You do not need this section to install the DAC.
+| Measurement | Before optimization | After optimization |
+|---|---:|---:|
+| Mean FIR CPU time per block, offline benchmark | 750 µs | 325 µs |
+| Peak FIR elapsed time during playback | 8.211 ms | 0.858 ms |
+| Longest gap between writes after startup | 12.9 ms | 8.1 ms |
+| PCM thread time waiting for CPU in a separate 60 s run | 414 ms | 30 ms |
+| Playback underruns (XRUNs) | 0 | 0 |
 
-`docker/zxbuild` runs every build step inside one pinned container:
+Both playback runs lasted four minutes with automatic correction. The optimized run completed all **1,807 corrections** in under 8 ms each. The first 10-second window includes startup buffering and is excluded from the write-gap comparison. CPU load and frequency varied between runs. These results describe timing on one device. Long-term stability and audible differences require separate tests.
+
+The [regression suite](tests/README.md) separately covers **60 simulated hours** across all eight rates, including four hours each at +79 and −79 ppm at 48 kHz.
+
+<details>
+<summary>How the bridge keeps the clocks in sync</summary>
+
+`UAC2 adaptive OUT → ALSA capture (card2) → uac2bridge → Sony playback (card1)`
+
+- Before playback, the bridge allows up to about 16–17.4 ms to build a capture reserve. Automatic correction begins after five seconds.
+- Every 150 ms the controller subtracts free playback frames from readable capture frames. A proportional–integral controller filters this level and adjusts the rate within ±80 ppm. It carries fractional frame credit between blocks. At 7/8 capture capacity the bridge restarts the stream. Sustained offsets beyond the limit can still interrupt playback.
+- Correction blocks use a Blackman-windowed sinc filter with 64 taps at 44.1/48 kHz and 16 at higher rates. Stereo processing uses double precision. Each channel stays within its input block's sample range.
+- The bridge tries to lock about 1.2 MiB of audio memory. Only the PCM thread requests the lowest `SCHED_RR` priority during streaming. If unavailable, it tries nice −10.
+
+</details>
+
+## Diagnostics
+
+`bridge/uac2bridge-diag` prints statistics to stderr every 10 seconds. For a manual test, keep DAC mode active and stop the production process before starting the diagnostic binary as root. Run it from a separate path. The launcher discards stderr, so run the binary directly and capture output on the computer or in temporary memory. Stop it and restart the production bridge when finished.
+
+Leave the argument empty to measure real drift. `-1` forces expansion and `+1` forces compression about once per second.
+
+| Log fields | Interpretation |
+|---|---|
+| `cap`, `play_min`, `wl_filt` | Sampled capture range, minimum sampled playback queue, filtered combined level (frames) |
+| `ppm`, `integral` | Correction command and integral term at the end of the window. Positive correction consumes more input. |
+| `drop`, `ins` | Single-frame compressions and expansions within the window |
+| `XRUN`, `highwater_recoveries` | Playback underruns in this window and cumulative capture high-water recoveries |
+| `fir_n`, `fir_over` | Number of corrections and calls taking at least the block's audio duration |
+| `fir_sum_ms`, `fir_ms.max` | Total and peak elapsed time spent interpolating (ms) |
+| `cpu_sum_ms`, `cpu_max_ms` | Total and peak thread CPU time spent interpolating (ms) |
+| `offcpu_max_ms` | Largest per-call gap between elapsed and CPU time, an estimate of time spent waiting or preempted (ms) |
+
+## Build and test
 
 ```bash
 docker/zxbuild images    # build the toolchain image
 docker/zxbuild fetch     # clone the Sony kernel tree at its pinned commit
 docker/zxbuild kernel    # -> kernel/out/arch/arm64/boot/Image
 docker/zxbuild bridge    # -> bridge/uac2bridge, bridge/uac2bridge-diag
-docker/zxbuild test      # resampler test
+docker/zxbuild test      # drift and resampler tests
 docker/zxbuild all       # everything above
 docker/zxbuild shell     # a shell inside the image
 ```
 
-The image is `linux/arm64` and compiles natively rather than cross-compiling. The
-kernel tree and tinyalsa live in a named volume (`zx500-src`), not in the image.
-Flashing and deployment stay on your computer: `fastboot` and `adb` need USB
-access that containers on macOS do not have.
+Run `tests/run.sh` for a local check with a C compiler, ASan and UBSan. The tests build against the same headers as the bridge. See [tests/README.md](tests/README.md) for coverage and thresholds.
 
 | Component | Pinned to |
 |---|---|
@@ -282,72 +230,20 @@ access that containers on macOS do not have.
 | Build image | Ubuntu 16.04, arm64 — GCC 4.9.3 for the kernel, GCC 5.4 for the bridge |
 | Sony boot image | firmware 4.04.00 CHN, SHA-256 `e2e398948de76977549d922f8c0891969a3277813e83c75462bbf184c24a193a` |
 
-**Why a distribution that reached end of life in 2021, on purpose.** GCC 4.9 is
-not nostalgia: it is the only compiler whose kernel Image fits this bootloader's
-28,940,800-byte slot, where a modern one produces roughly 32 MB. Keeping the
-bridge in the same image buys something as valuable — that archive is frozen.
-Packages there are never updated, so a rebuild years from now installs exactly
-what it installs today. The compiler cannot pick up new warnings that trip
-`-Werror`, and no version pin can go stale and fail to resolve. Both are real
-risks on a release that is still being maintained.
+The [Dockerfile](docker/Dockerfile) uses Ubuntu 16.04 because the Sony boot image reserves only 28,940,800 bytes for the kernel. GCC 4.9 produces an image that fits. The kernel tree and tinyalsa live in the `zx500-src` Docker volume. Flash and deploy from the host computer.
 
-Because the toolchain cannot drift, the bridge is reproducible: `docker/zxbuild
-bridge` rewrites the two binaries with exactly the hashes already in
-`SHA256SUMS`, so `shasum -a 256 -c SHA256SUMS` still passes afterwards.
+After rebuilding, run `shasum -a 256 -c SHA256SUMS` to verify the release files. To rebuild the app separately, run `app/build.sh` with Android SDK build-tools 37, platform 34 and a JDK. Keep `app/local.keystore` for later updates or configure `APK_KEYSTORE`, `APK_KEY_ALIAS` and `APK_KEY_PASS`.
 
-Xenial's arm64 packages are still served from `ports.ubuntu.com`. When Ubuntu
-eventually retires that, end-of-life releases move to `old-releases.ubuntu.com`
-and stay — it still carries releases from 2004. `docker/Dockerfile` takes an
-`APT_MIRROR` build argument for that day.
+### Source files
 
-The kernel Image is padded, so its size tells you nothing about whether the patch
-was applied; `kernel/build.sh` asserts on source content instead. Warnings from
-the vendor tree during the build are normal.
-
-Rebuilding the app needs Android SDK build-tools 37, platform 34 and a JDK:
-
-```bash
-app/build.sh
-```
-
-It creates `app/local.keystore` unless `APK_KEYSTORE`, `APK_KEY_ALIAS` and
-`APK_KEY_PASS` are set. Keep that key — you need the same one to install your
-own updates over your own build.
-
-### Repository layout
-
-| Path | Purpose |
-|---|---|
-| `kernel/` | Kernel patch, config, build script and boot packer |
-| `bridge/` | Bridge source, build script and both binaries |
-| `docker/` | Pinned build environment; `docker/zxbuild` drives it |
-| `usb-dac.sh` | On-device gadget and bridge controller |
-| `usb-dac-service.sh` | KernelSU boot service |
-| `deploy.sh` | Installs the player-side files |
-| `flash.sh` | Flashes a locally packed boot image to `boot_a` |
-| `app/`, `ZX-DAC.apk` | On-device control app |
-| `blank_vbmeta.img` | Verified-boot payload used once in step 2 |
-| `tests/resampler-test.c` | Drift renderer safety test |
-
----
+[USB audio bridge](bridge/uac2bridge.c) · [Drift controller](bridge/drift.h) · [FIR interpolator](bridge/resampler.h) · [Kernel patch](kernel/zx500-usb-dac.patch) · [USB controls](usb-dac.sh) · [Boot service](usb-dac-service.sh) · [Android app](app/)
 
 ## Safety and recovery
 
-- The computer can only drive the hardware up to the configured ceiling. If the
-  volume or mute state cannot be read back and confirmed, the DAC refuses to
-  start at all rather than play at an unknown level.
-- If starting DAC mode fails, USB is put back the way it was and the reason is
-  written to `/data/adb/usbdac.lasterror`.
-- `flash.sh` writes `boot_a` only. It never touches vbmeta and never erases data.
-  It refuses to run if the active slot is not `a`, because writing the inactive
-  slot would look like nothing happened at all.
-- **`fastboot boot` does nothing on this bootloader** — it reports success and
-  boots the installed kernel regardless. Only flashing tells you anything.
-- If a kernel will not boot: hold **Vol− + FF** through a restart to reach
-  fastboot, then flash a known-good Sony boot image to `boot_a`. Keep the stock
-  image you downloaded for exactly this.
-- The reference device ran with SELinux permissive. Whether DAC mode also works
-  under enforcing has not been tested.
+- If volume or mute cannot be verified, DAC mode refuses to start. On failure, the launcher attempts to restore Android USB and saves the reason in `/data/adb/usbdac.lasterror`.
+- `flash.sh` writes only `boot_a` and leaves `vbmeta` and user data untouched. It refuses a reported slot other than `a`. If the bootloader does not report a slot, it warns and still prompts for confirmation.
+- On this bootloader, `fastboot boot` reports success but starts the installed kernel. If the player fails to boot, hold **Vol− + FF** through a restart to enter fastboot and flash a known-good Sony boot image back to `boot_a`.
+- Testing used SELinux permissive mode. Enforcing mode remains unverified.
 
 ## License
 

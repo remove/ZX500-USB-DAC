@@ -2,75 +2,69 @@
 
 [English](README.md) | **简体中文**
 
-把 Sony NW-ZX505 改造成原生 UAC2 USB DAC：接上电脑，它就是一块 hi-res 声卡，
-采样率、音量、静音全部在电脑上控制。
+把 **Sony NW-ZX505** 用作 Mac 或 Windows 11 电脑的 USB DAC。耳机接在 Walkman 上，电脑选择 **ZX500 USB-DAC** 作为声音输出，就能直接在电脑上调音量、静音和切换采样率。
 
-- 在电脑上表现为单一音频输出设备，名称为 **ZX500 USB-DAC**
-- 双声道 24-bit PCM：44.1 / 48 / 88.2 / 96 / 176.4 / 192 / 352.8 / 384 kHz
-- 采样率、音量、静音都在电脑上选择——不用插拔，播放器上什么都不用按
-- 可配置的上限决定电脑最高能把硬件驱动到多响
-- 支持 macOS 和 Windows 11，可直连、通过 USB Hub 或雷电扩展坞使用
-- 采样率切换、主机停顿、音频流重启后都能自行恢复
-- USB 播放期间，Android 应用提示音无法改动音频时钟
-- 运行时保持静默：不写日志，不进行周期性闪存写入
+| 功能 | 说明 |
+|---|---|
+| USB 音频 | 一个 USB Audio Class 2（UAC2）输出设备，双声道 24 位 PCM |
+| 采样率 | 44.1、48、88.2、96、176.4、192、352.8、384 kHz |
+| 音量控制 | 电脑直接控制 Sony 硬件音量和静音，可在 ZX DAC 应用里设置音量上限 |
+| 播放 | 自动跟随电脑切换采样率，持续补偿两端的时钟偏差 |
+| 实测机型 | NW-ZX505，**4.04.00 国行固件**。其他机型和固件尚未验证 |
 
-音频通路：UAC2 adaptive OUT → ALSA capture → `uac2bridge` → Sony `card1` playback。
+[更新现有安装](#只更新音频桥接程序) · [首次安装](#首次安装) · [日常使用](#日常使用) · [播放实测](#播放实测) · [诊断](#诊断)
 
-> 这是非官方改造。过程中会解锁 bootloader、替换内核，并且**两次清空播放器**。
-> 动手前请先读[安全与恢复](#安全与恢复)。
+> [!WARNING]
+> 从原厂系统首次安装需要解锁引导程序、关闭验证启动并更换内核，期间会**两次清空播放器**。请先备份数据，阅读[安全与恢复](#安全与恢复)。
 >
-> **风险由你自行承担。** 本项目与 Sony 无任何关联、未获其认可，会使保修失效，
-> 并且可能导致播放器无法使用。作者不对你的设备损坏或数据丢失承担任何责任。
-> 本项目不提供任何形式的担保——详见许可证。
+> 本项目为非官方改造，与 Sony 无关联。改造可能导致设备无法启动或失去保修。设备损坏和数据丢失风险由使用者承担，详见[许可证](LICENSE)。
 
----
+## 只更新音频桥接程序
 
-## 开始之前
+已经安装了[上一版](https://github.com/remove/ZX500-USB-DAC/tree/af3a7fb)？从该版本升级只需更新音频桥接程序 `uac2bridge`。内核、应用、开机设置和音量上限都可以保留，**请跳过首次安装步骤**。
 
-**硬件与固件**
+先暂停播放。在新版仓库根目录运行 `adb devices -l`，确认连接的是目标播放器。如果有多台设备，请先用 `export ANDROID_SERIAL=192.168.1.20:5555` 指定目标，将示例地址换成实际序列号或无线 ADB 地址。
 
-- 一台运行 **4.04.00 CHN** 固件的 Sony NW-ZX505。这是唯一经过构建和实测的组合。
+```bash
+shasum -a 256 -c SHA256SUMS &&
+mkdir -p bridge/.build &&
+adb pull /data/local/tmp/uac2bridge bridge/.build/uac2bridge.previous &&
+adb push bridge/uac2bridge /data/local/tmp/uac2bridge.new &&
+adb shell 'cd /data/local/tmp && chmod 0755 uac2bridge.new && mv -f uac2bridge.new uac2bridge'
+```
 
-  **其它固件版本**（比如 4.06 国际版）很可能只需换用它自己的原厂 `boot.img`
-  ——打包工具会把你的内核装进你给它的任何镜像——但都没有人试过，下面那个校验和
-  也不会匹配，你会是第一个。
+下次启动桥接程序时，新版就会生效。重启播放器，若未开启自启动，再用 **ZX DAC** 进入 DAC 模式。如需回退，把推送命令的源文件换成备份的 `bridge/.build/uac2bridge.previous`，重新执行推送和替换步骤后重启。
 
-**电脑上**
+## 首次安装
 
-- Android platform tools —— `adb` 和 `fastboot`
-- **Docker**。所有编译都在固定版本的容器里进行，你不需要自备工具链。版本 23.0
-  或更新（更早的需要设置 `DOCKER_BUILDKIT=1`），以及约 **5 GB** 可用空间。
-  在 Intel/AMD 电脑上镜像通过模拟运行，Docker Desktop 自带该支持；纯 Docker
-  Engine 需要先执行一次
-  `docker run --privileged --rm tonistiigi/binfmt --install arm64`。
+在电脑上获取源码和预编译文件，并核对校验值。
 
-**原厂 boot 镜像——请先准备好这个**
+```bash
+git clone https://github.com/remove/ZX500-USB-DAC.git
+cd ZX500-USB-DAC
+shasum -a 256 -c SHA256SUMS
+```
 
-你需要 Sony 4.04.00 CHN 固件里的 `boot.img`。构建过程要把新内核装进它里面，
-**没有这个文件，第 3 步就无法完成。** 它属于 Sony 的专有固件，本仓库不提供。
+### 准备工作
 
-从[社区文档][walkman]中链接的 4.04 CHN 已解包 fastboot 固件里下载并取出 `boot.img`，
-使用前先核对：
+- **播放器** — 准备一台运行 4.04.00 国行固件的 NW-ZX505 和一条 USB 数据线，先把个人文件备份到电脑。
+- **电脑** — Bash、Git、Python 3、Android 平台工具（`adb` 和 `fastboot`）、Docker 和约 5 GB 可用空间。以下电脑端命令均在仓库根目录运行。
+- **原厂启动镜像** — 从[社区文档][walkman]链接的 4.04 国行解包版 fastboot 固件中提取 `boot.img`。仓库不分发 Sony 原厂镜像，请保留一份用于恢复。
+
+建议使用 Docker 23 或更新版本。旧版本需设置 `DOCKER_BUILDKIT=1`。构建环境为 Linux ARM64，Intel/AMD 电脑上的 Docker Desktop 支持模拟运行。使用独立 Docker Engine 时，可按需运行 `docker run --privileged --rm tonistiigi/binfmt --install arm64` 安装 ARM64 模拟支持。
+
+**清空播放器之前**先核对原厂镜像。若哈希不符，请停止安装。
 
 ```bash
 shasum -a 256 boot.img
 # e2e398948de76977549d922f8c0891969a3277813e83c75462bbf184c24a193a
 ```
 
-不能改用"从播放器里导出"的办法——那需要本流程尚未产生的 root 权限。
+### 1. 解锁引导程序（会清空数据）
 
----
+已经解锁可跳过这一步。
 
-## 安装
-
-六个步骤，按顺序执行。第 1、2 步各会清空播放器一次，所以请在往里放音乐和做设置之前完成。
-
-### 1. 解锁 bootloader —— 会清空播放器
-
-已解锁可跳过。
-
-在播放器上打开**设置 → 关于本机**，连续点击**版本号**七次，开发者选项就会出现。
-进去打开 **OEM 解锁**和 **USB 调试**。接上数据线，在播放器上确认授权弹窗。
+<a id="enable-adb"></a>打开播放器的**设置 → 关于本机**，连续点按**版本号**七次。在**开发者选项**里开启 **OEM 解锁**和 **USB 调试**，接上数据线，在播放器上授权这台电脑进行 USB 调试。
 
 ```bash
 adb reboot bootloader
@@ -78,16 +72,11 @@ fastboot oem unlock          # 不是 flashing unlock
 fastboot reboot
 ```
 
-`oem unlock` 执行期间**没有任何输出**，实际在清空播放器——4.04.00 CHN 上约 80 秒，
-[社区文档][walkman]提到其它设备上可能长达约 500 秒。**耐心等它结束，不要拔线。**
+解锁过程中可能一直没有命令行输出。实测约需 80 秒，[社区文档][walkman]记录的其他设备最长约需 500 秒。**请等命令执行完毕，期间不要拔线。**
 
-<a id="enable-adb"></a>这次清空会把 USB 调试关掉，所以继续之前需要：走完开箱设置向导，
-然后 设置 → 关于本机 → 连续点击**版本号**七次，重新打开 **USB 调试**，
-重新连接时确认授权弹窗。
+清空数据后，完成 Android 初始化，重新开启 USB 调试并授权电脑。
 
-### 2. 关闭验证启动 —— 会清空播放器
-
-改过的内核无法通过验证启动，所以必须先把它关掉。
+### 2. 关闭验证启动（会清空数据）
 
 ```bash
 adb reboot bootloader
@@ -95,34 +84,19 @@ fastboot --disable-verity --disable-verification flash vbmeta blank_vbmeta.img
 fastboot reboot
 ```
 
-两个 flag 缺一不可。`vbmeta` 会自动解析到当前槽位。
+两个选项都要保留。fastboot 会自动选择当前槽位的 `vbmeta`。播放器重启后可能提示无法加载 Android。进入恢复模式后，用音量键选择**恢复出厂设置**，按电源键确认。
 
-此时播放器将无法正常启动，会进入 recovery 并提示无法载入 Android——**这是预期现象，
-不是失败。** 在那里选择**恢复出厂设置**（音量键移动，电源键确认），之后它就会以关闭
-验证启动的状态正常开机。
+如果 Walkman 标志停留一两分钟仍无变化，长按电源键强制重启，进入恢复模式。重置完成后，再次完成初始化并[开启 USB 调试](#enable-adb)。
 
-它也可能停在 Walkman 开机画面上像是卡死了。这同样是预期现象：若过了一两分钟仍无变化，
-长按电源键强制重启，下一次通常几秒内就会进入 recovery。
-
-然后再次[按前面的方法](#enable-adb)重新打开 USB 调试。
-
-### 3. 编译内核并打包
+### 3. 编译并打包内核
 
 ```bash
-docker/zxbuild all
-```
-
-这会构建容器镜像、克隆内核源码、编译内核和 bridge，并运行 resampler 测试。
-首次运行需要几分钟并下载数 GB，之后的运行会复用这些内容。
-
-然后把你的内核装进 Sony 的 boot 镜像：
-
-```bash
+docker/zxbuild all &&
 kernel/pack-boot.py /path/to/boot.img \
   kernel/out/arch/arm64/boot/Image boot-zx500-usb-dac.img
 ```
 
-`/path/to/boot.img` 就是你前面准备好的原厂镜像。
+首次构建会下载数 GB 文件，编译内核和两个版本的桥接程序，并运行[音频回归测试](tests/README.md)。请把 `/path/to/boot.img` 换成已校验的原厂镜像路径。打包工具会替换内核，并保留 Sony 原有的 ramdisk 偏移位置。
 
 ### 4. 刷入内核并安装 KernelSU
 
@@ -131,81 +105,49 @@ adb reboot bootloader
 ./flash.sh boot-zx500-usb-dac.img
 ```
 
-`flash.sh` 会校验镜像、确认当前活动槽位，且**只写 `boot_a`**。它不碰 vbmeta，
-也不清除任何数据。提示时输入 `flash` 确认。
+[flash.sh](flash.sh) 会检查镜像头，目标分区为 `boot_a`。请确认当前活动槽位是 `a`，再输入 `flash`。刷写完成后播放器会自动重启。
 
-root 来自这个内核——`kernel/kernel.config` 已启用 KernelSU，内核那一半就在你刚刷进去的
-镜像里。它需要**版本匹配**的管理器 App；当前版本的 KernelSU 面向新得多的内核端，
-无法与之对接。
+内核已集成 KernelSU。进入 Android 后，安装与内核匹配的 **v0.6.7** 管理器。安装前请先核对 APK 的哈希。
 
 ```bash
-curl -LO https://github.com/tiann/KernelSU/releases/download/v0.6.7/KernelSU_v0.6.7_11210-release.apk
-shasum -a 256 KernelSU_v0.6.7_11210-release.apk
-# 25b117052e972210d9b3dcf826d6a9cbf96bd2ae5e098d622104304d21282dc4
+curl -fLO https://github.com/tiann/KernelSU/releases/download/v0.6.7/KernelSU_v0.6.7_11210-release.apk
+echo '25b117052e972210d9b3dcf826d6a9cbf96bd2ae5e098d622104304d21282dc4  KernelSU_v0.6.7_11210-release.apk' | shasum -a 256 -c - &&
 adb install KernelSU_v0.6.7_11210-release.apk
 ```
 
-在播放器上打开 **KernelSU**，授予 **shell** root 权限。没有这一步第 5 步无法进行，
-而且这是唯一无法从电脑端完成的操作。
+在播放器上打开 **KernelSU**，授予 **shell** root 权限。
 
-### 5. 部署播放器端文件
+### 5. 部署应用和开机服务
 
 ```bash
 ./deploy.sh
 ```
 
-使用 Wi-Fi adb 或同时连接多台设备时：
+使用无线 ADB 或连接多台设备时，可用 `ADB_SERIAL=192.168.1.20:5555 ./deploy.sh`，将示例地址换成播放器的地址或序列号。脚本会安装桥接程序、控制脚本、开机服务和应用，并开启 DAC 模式自启动。完成后重启播放器。
 
-```bash
-ADB_SERIAL=192.168.1.20:5555 ./deploy.sh
-```
+### 6. 授权应用并确认播放
 
-它会把 bridge、控制脚本、开机服务和 App 复制到播放器，并打开"开机自动进入 DAC 模式"。
-完成后重启。
-
-### 6. 给 App 授权
-
-在播放器上打开一次 **ZX DAC**，在 KernelSU 中授予其 root。
-
-完成——播放器已经是一台 USB DAC，此后每次开机都会自动进入 DAC 模式。
-
----
+打开 **ZX DAC**，在 KernelSU 中授予它 root 权限。电脑选择 **ZX500 USB-DAC** 输出，先调低音量，再播放一首音乐，检查应用显示的采样率是否与电脑设置一致。
 
 ## 日常使用
 
-采样率、音量、静音都**在电脑上**选择，播放器上什么都不用动。macOS 上是 Audio MIDI
-设置或声音设置，Windows 上是声音设置。
+- **macOS** — 在“声音”设置中选择输出设备，在“音频 MIDI 设置”中选择采样率。
+- **Windows 11** — 在“声音”设置中选择输出设备和音频格式。
+- **Walkman** — 打开 **ZX DAC** 查看电脑当前的设置、调整音量上限，或选择下次开机恢复 USB 文件传输（MTP）。
 
-**ZX DAC** App 用来在 DAC 模式和普通 USB（MTP）之间切换、显示电脑当前的选择、
-以及设置音量上限。
+采样率切换或音频流中断时，桥接程序会自动重新打开采集和播放设备，无需重新插拔。Android 提示音不会改变 USB 播放的音频时钟。正式版桥接程序不会定期向闪存写日志。
 
-### 如果电脑没认出 DAC
+### Mac 找不到 DAC 时
 
-通过 USB Hub 或显示器扩展坞连接时，电脑会自动识别。**直插 Mac 则通常不会**：
-播放器已经在正常工作，而电脑上仍显示切换前的设备、没有新的音频输出。
-以下任一做法都可规避：
-
-- **等播放器开机完成之后再插数据线**——全新接入总能成功，这是最省事的习惯。
-- 若线已经插着，把它拔下再插回一次即可。
-
-播放器是在运行中原地更换 USB 身份的；hub 会把这个过程作为端口变化上报，
-而直连端口往往根本不会察觉。根因尚未确定。
+直连 Mac 时，播放器切换 USB 模式后，电脑有时仍显示之前的设备。等播放器开机完成，再拔插一次数据线。实测通过 USB 集线器或雷电扩展坞连接也可以避开这一问题。
 
 ### 音量上限
 
-电脑的音量条从静音一直到你设定的上限，每一格 0.5 dB。这个上限决定 USB 播放能有多响。
-默认是 Sony 0–120 刻度上的 **100**（−10 dB），120 为满刻度。
+默认上限是 Sony 音量刻度 0–120 中的 **100**（−10 dB）。每格 0.5 dB，120 为满刻度。修改上限后，下次进入 DAC 模式时生效。若播放器当前音量超过上限，启动音量会降到上限刻度的 30%，最低为 1。
 
-在 App 里设置，或者：
+### 播放器端命令
 
-```bash
-adb shell su -c 'sh /data/local/tmp/usb-dac.sh maxvol 100'
-```
-
-**下次进入 DAC 模式时生效。** 如果进入 DAC 模式时播放器自身的音量高于上限，
-它会以上限的 30% 启动，避免播放一开始就过响。
-
-### 播放器上的命令
+在播放器的 shell 中执行以下命令。也可先在电脑上运行 `adb shell`。
 
 ```sh
 su -c 'sh /data/local/tmp/usb-dac.sh status'
@@ -216,38 +158,70 @@ su -c 'sh /data/local/tmp/usb-dac.sh off'         # 立即停止
 su -c 'sh /data/local/tmp/usb-dac.sh maxvol 100'  # 音量上限，1–120
 ```
 
-`appstatus` 还会输出 `LASTERROR`。如果 DAC 模式启动失败，原因会记录在那里，
-并且能在重启后读到。
+查看 `appstatus` 时，请以 `HOSTRATE` 为当前采集采样率。`RATE` 可能仍显示初始值 48000 Hz。`MAXVOLACTIVE` 是当前生效的音量上限。启动失败时，`LASTERROR` 会保留原因，重启后仍可查看。
 
-### 诊断
+## 播放实测
 
-`bridge/uac2bridge-diag` 是同一份程序，额外向 stderr 输出 10 秒一次的统计。
-把它覆盖到 `/data/local/tmp/uac2bridge`，先停掉正在运行的 bridge，然后**手动运行**，
-把 stderr 重定向到 `/dev` 等易失性位置。经由 `usb-dac.sh` 启动是拿不到统计的：
-启动器会丢弃 bridge 的输出，以保证播放过程从不写入闪存。可选参数 `-1` 或 `+1`
-用于强制指定漂移校正方向。用完记得把原来的 bridge 换回去。
+电脑和 DAC 各自计时。以 384 kHz 为例，两端时钟相差 21 ppm，每秒就会相差约 8 帧。时间一长，播放端可能耗尽缓冲，采集端也可能积压过多音频。
 
----
+新版桥接程序**同时监测采集和播放缓冲区**，根据两端剩余的音频量连续调整补偿速率。平时每次传送 512 帧，原始样本值保持不变。需要校正时，程序在 8–12 ms 内平滑地多读或少读一帧。
 
-## 构建方式
+我们在同一台 NW-ZX505 上用 **384 kHz、24 位双声道** 对比了两版程序。两版都使用新的双端漂移控制器。优化前采用标量 FIR 插值和普通线程调度，优化后预计算滤波系数，使用 ARM64 NEON 并提高音频线程优先级。
 
-安装 DAC 并不需要读这一节。
+| 指标 | 优化前 | 优化后 |
+|---|---:|---:|
+| 离线基准中每个 FIR 补偿块的平均 CPU 用时 | 750 µs | 325 µs |
+| 播放期间单次 FIR 插值最长耗时 | 8.211 ms | 0.858 ms |
+| 起播后相邻两次写入的最大间隔 | 12.9 ms | 8.1 ms |
+| 另测 60 秒内 PCM 线程等待 CPU 的累计时间 | 414 ms | 30 ms |
+| 播放欠载次数（XRUN） | 0 | 0 |
 
-`docker/zxbuild` 在**单个**固定版本容器中执行全部构建步骤：
+两次播放各持续 4 分钟，均使用自动补偿。优化版共执行 **1807 次补偿**，每次都在 8 ms 以内完成。写入间隔的对比排除了包含启动预缓冲的首个 10 秒窗口。测试期间系统负载和 CPU 频率会变化。这组数据仅反映该设备当时的运行表现，无法据此判断长期稳定性或听感差异。
+
+另有[自动化回归测试](tests/README.md)覆盖全部八档采样率，累计 **60 小时仿真**，其中包括 48 kHz 下 +79 和 −79 ppm 各 4 小时的测试。
+
+<details>
+<summary>漂移补偿如何工作</summary>
+
+`UAC2 自适应 OUT → ALSA 采集（card2）→ uac2bridge → Sony 播放（card1）`
+
+- 首次起播前，程序最多额外等待约 16–17.4 ms，给采集端留出余量。自动补偿在 5 秒后开始。
+- 每 150 ms 读取一次采集端可读帧数，减去播放端空闲帧数。对结果滤波后，比例积分（PI）控制器在 ±80 ppm 内调整补偿速率，未满一帧的补偿量留到后续使用。采集缓冲区达到 7/8 时会重新建立音频流。时钟偏差持续超出补偿范围时，仍可能断音。
+- 补偿使用 Blackman 窗 sinc 插值。44.1/48 kHz 使用 64 个抽头，其余档位使用 16 个。左右声道均使用双精度运算，输出限制在该声道输入块的最小值和最大值之间。
+- 程序尝试锁定约 1.2 MiB 音频工作内存。仅 PCM 线程在传输期间请求最低优先级的 `SCHED_RR`，若不可用则尝试将该线程的 nice 值调到 −10。
+
+</details>
+
+## 诊断
+
+`bridge/uac2bridge-diag` 每 10 秒向标准错误输出一次统计。手动测试时，请保持 DAC 模式开启，先停止正式版进程，再以 root 身份从独立路径运行诊断版。启动脚本会丢弃标准错误输出，因此请直接运行诊断程序，把数据保存在电脑或临时内存中。结束后停止诊断版并重新启动正式版。
+
+观察实际漂移时请省略参数。`-1` 或 `+1` 会覆盖自动补偿，分别强制每秒约一次扩展或压缩。
+
+| 日志字段 | 含义 |
+|---|---|
+| `cap`、`play_min`、`wl_filt` | 采集端可读帧数范围、播放端最低剩余帧数、滤波后的双端水位，均为采样观测值 |
+| `ppm`、`integral` | 窗口末尾的补偿指令和积分项。正值表示多读输入帧。 |
+| `drop`、`ins` | 本窗口内单帧压缩和扩展的次数 |
+| `XRUN`、`highwater_recoveries` | 本窗口播放欠载次数、采集高水位累计恢复次数 |
+| `fir_n`、`fir_over` | 补偿总次数、耗时达到或超过补偿块音频时长的次数 |
+| `fir_sum_ms`、`fir_ms.max` | 插值累计耗时和单次峰值（毫秒） |
+| `cpu_sum_ms`、`cpu_max_ms` | 插值期间的线程 CPU 总用时和单次峰值（毫秒） |
+| `offcpu_max_ms` | 单次插值耗时与 CPU 用时之差的最大值，可粗估等待或被抢占的时长（毫秒） |
+
+## 构建与测试
 
 ```bash
 docker/zxbuild images    # 构建工具链镜像
-docker/zxbuild fetch     # 按 pinned commit 克隆 Sony 内核树
+docker/zxbuild fetch     # 获取指定版本的内核源码
 docker/zxbuild kernel    # 产出 kernel/out/arch/arm64/boot/Image
 docker/zxbuild bridge    # 产出 bridge/uac2bridge、bridge/uac2bridge-diag
-docker/zxbuild test      # resampler 测试
+docker/zxbuild test      # 漂移控制和重采样测试
 docker/zxbuild all       # 以上全部
 docker/zxbuild shell     # 进入镜像的 shell
 ```
 
-镜像是 `linux/arm64`，采用原生编译而非交叉编译。内核源码树和 tinyalsa 存放在具名
-volume（`zx500-src`）中，不打进镜像。刷机和部署留在电脑上执行：`fastboot` 和 `adb`
-需要 USB 访问，而 macOS 上的容器没有这个能力。
+本地安装了支持 ASan 和 UBSan 的 C 编译器后，可直接运行 `tests/run.sh`。测试与桥接程序共用同一套头文件。覆盖范围和判定标准见[测试说明](tests/README.md)。
 
 | 组件 | 固定版本 |
 |---|---|
@@ -256,63 +230,20 @@ volume（`zx500-src`）中，不打进镜像。刷机和部署留在电脑上执
 | 构建镜像 | Ubuntu 16.04，arm64——内核用 GCC 4.9.3，bridge 用 GCC 5.4 |
 | Sony boot 镜像 | 4.04.00 CHN 固件，SHA-256 `e2e398948de76977549d922f8c0891969a3277813e83c75462bbf184c24a193a` |
 
-**为什么刻意选用 2021 年就已停止支持的发行版。** 选 GCC 4.9 不是怀旧：只有它产出的
-内核 Image 装得进这个 bootloader 的 28,940,800 字节槽位，现代编译器要 32 MB 左右。
-而把 bridge 也放进同一个镜像，换来的东西同样重要——**这个归档是冻结的**。其中的软件包
-永远不会再更新，所以若干年后重建镜像，装到的仍是今天这一套：编译器不可能长出新的警告
-去触发 `-Werror`，钉死的版本号也不可能因为失效而无法解析。这两点在仍在维护的发行版上
-都是真实存在的风险。
+[Dockerfile](docker/Dockerfile) 使用 Ubuntu 16.04，因为 Sony 启动镜像只为内核预留了 28,940,800 字节，GCC 4.9 编译的内核可以装入该空间。内核源码和 tinyalsa 保存在 Docker 数据卷 `zx500-src` 中。刷机和部署在宿主机执行。
 
-正因为工具链不会漂移，bridge 是可复现的：`docker/zxbuild bridge` 写出的两个二进制，
-哈希与 `SHA256SUMS` 中已登记的完全一致，构建后 `shasum -a 256 -c SHA256SUMS` 依然通过。
+重新构建后，运行 `shasum -a 256 -c SHA256SUMS` 核对发布文件。单独构建应用需准备 Android SDK build-tools 37、platform 34 和 JDK，再运行 `app/build.sh`。请保留 `app/local.keystore` 供后续覆盖安装，或自行配置 `APK_KEYSTORE`、`APK_KEY_ALIAS` 和 `APK_KEY_PASS`。
 
-xenial 的 arm64 软件包目前仍由 `ports.ubuntu.com` 提供。将来 Ubuntu 把停止支持的版本
-迁走时，它们会进入 `old-releases.ubuntu.com` 并长期保留（那里至今还留着 2004 年的版本）。
-`docker/Dockerfile` 预留了 `APT_MIRROR` 构建参数以备那一天。
+### 源码索引
 
-内核 Image 带对齐填充，所以**它的体积说明不了补丁是否生效**；`kernel/build.sh`
-改为断言源码内容。构建过程中来自厂商源码树的警告属于正常现象。
-
-`docker/Dockerfile` 篇幅很短，如果你不想用 Docker，它就是权威的软件包清单。
-
-重新构建 App 需要 Android SDK build-tools 37、platform 34 和一个 JDK：
-
-```bash
-app/build.sh
-```
-
-未设置 `APK_KEYSTORE`、`APK_KEY_ALIAS`、`APK_KEY_PASS` 时它会创建
-`app/local.keystore`。请保留该密钥——只有用同一个密钥才能覆盖安装你自己的后续版本。
-
-### 仓库结构
-
-| 路径 | 用途 |
-|---|---|
-| `kernel/` | 内核补丁、配置、构建脚本和 boot 打包工具 |
-| `bridge/` | bridge 源码、构建脚本和两个二进制 |
-| `docker/` | 固定版本的构建环境，入口是 `docker/zxbuild` |
-| `usb-dac.sh` | 设备端 gadget 与 bridge 控制脚本 |
-| `usb-dac-service.sh` | KernelSU 开机服务 |
-| `deploy.sh` | 部署播放器端文件 |
-| `flash.sh` | 将本地打包的 boot 镜像刷入 `boot_a` |
-| `app/`、`ZX-DAC.apk` | 设备端控制 App |
-| `blank_vbmeta.img` | 第 2 步关闭验证启动时使用的载荷 |
-| `tests/resampler-test.c` | 漂移校正渲染器安全测试 |
-
----
+[音频桥接](bridge/uac2bridge.c) · [漂移控制](bridge/drift.h) · [FIR 插值](bridge/resampler.h) · [内核补丁](kernel/zx500-usb-dac.patch) · [USB 控制](usb-dac.sh) · [开机服务](usb-dac-service.sh) · [Android 应用](app/)
 
 ## 安全与恢复
 
-- 电脑最多只能把硬件驱动到所配置的上限。若音量或静音状态无法回读确认，DAC 会**拒绝启动**，
-  而不是在音量未知的情况下出声。
-- DAC 模式启动失败时，USB 会被恢复原状，失败原因写入 `/data/adb/usbdac.lasterror`。
-- `flash.sh` **只写 `boot_a`**，不碰 vbmeta，不清除数据。当前活动槽位不是 `a` 时它会拒绝执行，
-  因为写入非活动槽看上去会像什么都没发生。
-- **此 bootloader 上 `fastboot boot` 无效**——它会报告成功，但实际启动的仍是已安装的内核。
-  只有真正刷入才能说明问题。
-- 内核无法启动时：重启过程中按住 **Vol− + FF** 进入 fastboot，然后把已知可用的 Sony boot
-  镜像刷回 `boot_a`。请为此保留你下载的那份原厂镜像。
-- 参考设备运行在 SELinux permissive 状态。enforcing 下 DAC 模式是否可用尚未测试。
+- 如果无法确认音量或静音状态，DAC 模式会拒绝启动。启动失败时，控制脚本会尝试恢复 Android 原有的 USB 配置，并把原因写入 `/data/adb/usbdac.lasterror`。
+- `flash.sh` 只写入 `boot_a`，不改动 `vbmeta` 或用户数据。若设备明确报告当前槽位不是 `a`，脚本会拒绝刷写。若设备未报告槽位，脚本会显示警告，仍会要求手动确认。
+- 这款引导程序执行 `fastboot boot` 时会报告成功，但实际启动的仍是已安装的内核。如果播放器无法启动，重启时按住**音量减键和快进键**进入 fastboot，把已知可用的 Sony 原厂启动镜像刷回 `boot_a`。
+- 参考设备的 SELinux 运行在 permissive 模式，enforcing 模式尚未验证。
 
 ## 许可证
 
