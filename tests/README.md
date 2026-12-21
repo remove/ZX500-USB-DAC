@@ -45,4 +45,17 @@ below 0.10 dB for the block and 0.15 dB for its middle two samples. The RMS
 error relative to the reference must be below −30 dB. These figures apply
 only to the tested correction blocks.
 
-Both suites end in `PASS` on success.
+## Headphone route selection
+
+`tests/run.sh` includes the route tests. To run them on their own, use
+
+```sh
+sh tests/headphone-route-test.sh
+```
+
+The test mocks `tinymix` and `mixer`, so it never touches a sound device.
+Nine cases cover Sony enum output (including `>none btl` with `>3pin` selected),
+all three single-ended jack values, balanced priority, no-jack and antenna
+fallbacks, and single-value output.
+
+Each suite prints `PASS` on success.
