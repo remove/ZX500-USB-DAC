@@ -10,8 +10,13 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <sched.h>
+#include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/ioctl.h>
 #include <sound/asound.h>
+#include "drift.h"
+#include "resampler.h"
 
 /* ZX500 USB-DAC production bridge.
  *
@@ -29,26 +34,10 @@
  *   7. fine-drift bridge loop (below)
  *   on READ_FAIL / HOST_STALL / XRUN-storm / rate change -> close both, go to 1
  *
- * Fine drift: the adaptive USB sink and DAC use independent clocks, so the
- * capture ring slowly fills/empties. A water-level controller (capture avail,
- * low-passed, dead-band,
- * credit/rate-limited) consumes exactly one frame more/less than it produces. The
- * one-frame phase change is spread over a rate-derived 8-12ms correction block
- * with a smooth phase ramp and cubic interpolation. A normal 512-frame period
- * takes a sample-exact fast path. Capture stops at one full ring instead
- * of tinyalsa's permissive 10-ring default; a high-water observation or capture
- * XRUN therefore causes a clean re-handshake, never a late audible period drop or
- * silent forwarding after ring overwrite.
- *
- * All controller state lives inside the outer loop, so every re-handshake / rate
- * change starts from a clean filter/credit/direction -- 44.1k state never leaks into
- * 384k. Production derives period_count from a 40ms buffer target and rounds up to
- * a tested power of two (yielding 4/8/16/32 across the eight rates). Every band top
- * gets the same ~42.7ms ring, i.e. >=16ms of worst-case
- * scheduler-stall margin below the emergency mark (the release kernel allows a
- * 128KB gadget ring to admit 32 periods; both cards were verified to
- * accept 512x32 at 384k). Water marks are fractions of that actual buffer. The
- * 150ms tick and 5s grace are wall-clock, not rate-derived.
+ * Host and DAC clocks are independent. A PI controller tracks the total
+ * audio queued across both rings, with a separate capture overflow guard.
+ * A correction reads one extra/fewer frame over an 8-12 ms block. Ordinary
+ * periods bypass the FIR entirely. See drift.h and resampler.h.
  *
  * Build -DBRIDGE_DIAG for the diagnostic binary (10 s stats to stderr); production
  * is silent and the launcher sends output to /dev/null (no flash writes).
@@ -66,26 +55,7 @@
 #define DFLUSH()   do {} while (0)
 #endif
 
-#define STALL_MS          100.0
-#define PERIOD            512u
-
-/* Rate-independent drift-control policy. Frame counts and event rates are derived
- * from time/ppm below, so all eight sample rates use the same control standard. */
-#define BUFFER_TARGET_US  40000u  /* ~=42.7/46.4 ms after power-of-two rounding */
-#define CORR_SPAN_US      8000u   /* one-frame correction spread over >=8 ms */
-#define CONTROL_TICK_MS   150.0
-#define EMERG_POLL_MS     50.0
-#define WL_FILTER_DIV     8.0
-#define CORR_MILD_PPM     40.0
-#define CORR_STRONG_PPM   80.0
-#define CORR_CREDIT_CAP   1.0     /* never release a post-stall burst of corrections */
-
-/* Water-level controller marks are derived from the actual ALSA buffer
- * (PERIOD*period_count frames) at runtime, as buffer fractions, so any period_count
- * works and one controller serves all eight rates. Fractions: low 1/8, target 3/8,
- * high 1/2, emergency 7/8 (at pcount=4: 256/768/1024/1792). Corrections engage at
- * low/high and, via hysteresis, persist until the level returns to target. */
-#define WL_GRACE_MS 5000.0
+#define STALL_MS 100.0
 
 #define RATE_CTL_NAME "Capture Current Rate"
 /* The eight rates offered by the release kernel. */
@@ -95,28 +65,6 @@
 static double now_ms(void){
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC,&ts);
     return ts.tv_sec*1000.0 + ts.tv_nsec/1e6;
-}
-
-static unsigned production_pcount(unsigned rate){
-    uint64_t denom = (uint64_t)PERIOD * 1000000u;
-    uint64_t numer = (uint64_t)rate * BUFFER_TARGET_US;
-    unsigned need = (unsigned)((numer + denom - 1) / denom);
-    unsigned pcount = 4;
-    while(pcount < need && pcount < 32) pcount <<= 1;
-    return pcount;
-}
-
-static unsigned correction_span_frames(unsigned rate){
-    uint64_t wanted = (uint64_t)rate * CORR_SPAN_US;
-    unsigned frames = (unsigned)((wanted + 999999u) / 1000000u);
-    unsigned periods = (frames + PERIOD - 1) / PERIOD;
-    if(periods < 1) periods = 1;
-    if(periods > 8) periods = 8; /* 384k needs six; bound allocations defensively */
-    return periods * PERIOD;
-}
-
-static double correction_frames_per_sec(unsigned rate, double ppm){
-    return (double)rate * ppm / 1000000.0;
 }
 
 #ifdef BRIDGE_DIAG
@@ -318,80 +266,75 @@ static inline int32_t unpack1(const uint8_t *p){
     if(v&0x800000)v|=0xFF000000;
     return v;
 }
-static inline void pack_play(int32_t v, uint8_t *p){
-    p[0]=v; p[1]=v>>8; p[2]=v>>16; p[3]=v>>24;
-}
+/* S24_LE uses the same bytes as a sign-extended native int32_t here. */
+#if __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
+#error "ZX500 requires little endian PCM"
+#endif
 static inline int cap_bpf(void){ return 3 * g_ch; }
 static inline int play_bpf(void){ return 4 * g_ch; }
 
-static int32_t clip_native(int64_t v){
-    if(v >  0x7FFFFF) v =  0x7FFFFF;
-    if(v < -0x800000) v = -0x800000;
-    return (int32_t)v;
-}
+static struct kernels kernels;
+static struct {
+    struct fir_plan plan;
+    uint8_t capture[6*(FIR_MAX_FRAMES+1)];
+    int32_t input[2*(FIR_MAX_FRAMES+1)], output[2*FIR_MAX_FRAMES];
+} audio;
 
-/* Four-point Catmull-Rom interpolation. At the two input edges, where four real
- * neighbours do not exist, use the linear two-point form. Exact integer phases
- * always return the original sample, so the correction block joins the untouched
- * fast path without a boundary value discontinuity. */
-static int32_t interp_cubic(const int32_t *in, unsigned in_frames,
-                            unsigned ch, unsigned c, uint32_t src_q16){
-    unsigned f = src_q16 >> 16;
-    uint32_t t = src_q16 & 0xFFFFu;
-    if(f >= in_frames) f = in_frames - 1;
-    if(t == 0 || f + 1 >= in_frames)
-        return in[f*ch+c];
-    if(f == 0 || f + 2 >= in_frames){
-        int64_t a = in[f*ch+c], b = in[(f+1)*ch+c];
-        return clip_native((a*(int64_t)(65536u-t) + b*(int64_t)t) >> 16);
-    }
-    {
-        int64_t p0=in[(f-1)*ch+c], p1=in[f*ch+c];
-        int64_t p2=in[(f+1)*ch+c], p3=in[(f+2)*ch+c];
-        int64_t q = -p0 + 3*p1 - 3*p2 + p3;
-        q = ((q * t) >> 16) + (2*p0 - 5*p1 + 4*p2 - p3);
-        q = ((q * t) >> 16) + (-p0 + p2);
-        q = ((q * t) >> 16) + 2*p1;
-        q /= 2;
-        /* Plain Catmull-Rom can overshoot between adjacent full-scale samples.
-         * Keep the cubic shape but make it range-preserving: drift correction
-         * must never create a peak louder than either bracketing source sample. */
-        if(q < (p1 < p2 ? p1 : p2)) q = (p1 < p2 ? p1 : p2);
-        if(q > (p1 > p2 ? p1 : p2)) q = (p1 > p2 ? p1 : p2);
-        return clip_native(q);
-    }
-}
-
-/* Consume out_frames +/- one input frame and produce exactly out_frames. The
- * phase offset follows smoothstep (3x^2-2x^3): its slope is zero at both ends,
- * so source-time velocity is exactly 1 before and after the correction block.
- * The block ends at an integer source phase and therefore needs no permanent
- * resampler state; the next untouched period resumes sample-exactly. */
-static void resample_correction(const int32_t *in, unsigned in_frames,
-                                int32_t *out, unsigned out_frames, unsigned ch){
-    int delta = (int)in_frames - (int)out_frames; /* exactly +1 or -1 */
-    uint32_t phase = 0, phase_rem = 0;
-    uint32_t phase_step, phase_step_rem, phase_den;
-    if(delta == 0){
-        memcpy(out, in, (size_t)out_frames*ch*sizeof(int32_t));
-        return;
-    }
-    phase_den = out_frames - 1;
-    phase_step = 65536u / phase_den;
-    phase_step_rem = 65536u % phase_den;
-    for(unsigned k=0;k<out_frames;k++){
-        uint32_t x = phase;
-        uint32_t x2 = (uint32_t)(((uint64_t)x * x) >> 16);
-        uint32_t smooth = (uint32_t)(((uint64_t)x2 * (3u*65536u - 2u*x)) >> 16);
-        int64_t src = ((int64_t)k << 16) + (int64_t)delta * smooth;
-        uint32_t src_q16 = src < 0 ? 0 : (uint32_t)src;
-        for(unsigned c=0;c<ch;c++){
-            out[k*ch+c] = interp_cubic(in,in_frames,ch,c,src_q16);
+/* The control thread is already running at its inherited priority. Only
+ * promote the PCM thread while streaming. It blocks on ALSA read/write.
+ * Use the lowest round-robin priority, falling back to a nice boost. */
+static void stream_priority(int enable){
+    static int policy, nice_value, elevated;
+    static struct sched_param saved;
+    if(enable){
+        policy = sched_getscheduler(0);
+        if(policy != SCHED_OTHER || sched_getparam(0, &saved) != 0) return;
+        struct sched_param rt = { .sched_priority = sched_get_priority_min(SCHED_RR) };
+        if(sched_setscheduler(0, SCHED_RR, &rt) == 0){
+            elevated = 1;
+        } else {
+            errno = 0;
+            nice_value = getpriority(PRIO_PROCESS, 0);
+            if(!errno && nice_value > -10 && !setpriority(PRIO_PROCESS, 0, -10))
+                elevated = 2;
         }
-        phase += phase_step;
-        phase_rem += phase_step_rem;
-        if(phase_rem >= phase_den){ phase++; phase_rem -= phase_den; }
+        DLOG("PCM scheduling: policy=%d nice=%d\n", sched_getscheduler(0),
+             getpriority(PRIO_PROCESS, 0));
+    } else {
+        if(elevated == 1) sched_setscheduler(0, policy, &saved);
+        if(elevated == 2) setpriority(PRIO_PROCESS, 0, nice_value);
+        elevated = 0;
     }
+}
+
+#ifdef BRIDGE_DIAG
+static double thread_ms(void){
+    struct timespec ts;
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+    return ts.tv_sec*1000.0 + ts.tv_nsec/1e6;
+}
+#endif
+
+static int available_frames(struct pcm *pcm){
+    /* One snapshot per device. pcm_get_htimestamp may spin until two
+     * consecutive hardware pointers agree, especially at 384 kHz. */
+    struct snd_pcm_status status = {0};
+    if(ioctl(pcm_get_poll_fd(pcm), SNDRV_PCM_IOCTL_STATUS, &status) < 0 ||
+       status.state != SNDRV_PCM_STATE_RUNNING || status.avail > INT32_MAX)
+        return -1;
+    return (int)status.avail;
+}
+
+static int ready_at_period(struct pcm *pcm){
+    if(!pcm || !pcm_is_ready(pcm)) return 0;
+    /* tinyalsa requests a minimum period size. Verify the negotiated size
+     * before using PERIOD to calculate thresholds and the first DAC start. */
+    const struct pcm_config *cfg = pcm_get_config(pcm);
+    if(!cfg || cfg->period_size != PERIOD){
+        DLOG("unexpected PCM period: %u\n", cfg ? cfg->period_size : 0);
+        return 0;
+    }
+    return 1;
 }
 
 int main(int argc, char **argv) {
@@ -422,6 +365,15 @@ int main(int argc, char **argv) {
     const enum pcm_format cap_fmt=PCM_FORMAT_S24_3LE;
     const enum pcm_format play_fmt=PCM_FORMAT_S24_LE;
 
+    kernels_init(&kernels);
+    /* Prefault the fixed buffers, then try to keep just this workspace
+     * resident. A failed lock must not prevent playback. */
+    memset(&audio, 0, sizeof audio);
+    if(mlock(&audio, sizeof audio) != 0){
+        DLOG("audio mlock unavailable: %s\n", strerror(errno));
+    }
+    uint8_t *cb = audio.capture;
+    unsigned prepared_rate = 0;
     g_ch=ch;
     unsigned fails=0;
 #ifdef BRIDGE_DIAG
@@ -438,22 +390,11 @@ int main(int argc, char **argv) {
         /* Keep one nominal buffer duration at every rate. Round period_count up to
          * a tested power of two; this reproduces 4/8/16/32 without rate bands. */
         unsigned pcount = production_pcount((unsigned)rate);
-        unsigned corr_span = correction_span_frames((unsigned)rate);
-
-        /* Water marks are fractions of the actual ALSA buffer. */
-        int wl_buf   = PERIOD * (int)pcount;
-        int wl_low   = wl_buf / 8;
-        int wl_target= wl_buf * 3 / 8;
-        /* Engage compression at 1/2 (was 5/8): the fast-host resting level then
-         * cycles between target (3/8) and high (1/2) instead of parking at 5/8,
-         * which left only ~1/4 buffer to the emergency mark -- a 5-12ms scheduler
-         * stall was enough to force an audible whole-period drop (or, worse, a
-         * silent u_audio ring overwrite). Dead band target..high is still buf/8
-         * wide, so ppm-level drift cannot make the controller chatter. */
-        int wl_high  = wl_buf / 2;
-        int wl_emerg = wl_buf * 7 / 8;
-        int wl_hi2   = wl_high + wl_buf / 8;
-        int wl_lo2   = wl_low  - wl_buf / 16;
+        if(prepared_rate != (unsigned)rate){
+            if(fir_prepare(&audio.plan, &kernels, (unsigned)rate) != 0)
+                return 4;
+            prepared_rate = (unsigned)rate;
+        }
 
         struct pcm_config cin, cout;
         memset(&cin,0,sizeof cin); memset(&cout,0,sizeof cout);
@@ -469,26 +410,16 @@ int main(int argc, char **argv) {
 
         /* 2. open capture at that rate */
         struct pcm *pin=pcm_open(cc,cd,PCM_IN|PCM_NORESTART,&cin);
-        if(!pin||!pcm_is_ready(pin)){
+        if(!ready_at_period(pin)){
             DLOG("capture open fail @%d: %s\n",rate,pin?pcm_get_error(pin):"null"); DFLUSH();
             if(pin) pcm_close(pin);
             backoff(&fails); continue;
         }
-        /* Correction blocks are an integer number of periods and consume one
-         * extra/less input frame. Fast periods reuse the same buffers. */
-        uint8_t *cb = malloc((size_t)(corr_span+1) * cap_bpf());
-        int32_t *win = malloc((size_t)(corr_span+1) * ch * sizeof(int32_t));
-        int32_t *outw = malloc((size_t)corr_span * ch * sizeof(int32_t));
-        uint8_t *pb = malloc((size_t)corr_span * play_bpf());
-        if(!cb || !win || !outw || !pb){
-            free(cb);free(win);free(outw);free(pb);pcm_close(pin);backoff(&fails);continue;
-        }
-
         /* 3. block until the host actually streams one period */
         DLOG("capture open @%d; waiting for host to stream...\n",rate); DFLUSH();
         if(pcm_read(pin,cb,(unsigned)PERIOD*cap_bpf())!=0){
             DLOG("READ_FAIL(waiting for host): %s\n",pcm_get_error(pin)); DFLUSH();
-            free(cb);free(win);free(outw);free(pb); pcm_close(pin); backoff(&fails); continue;
+            pcm_close(pin); backoff(&fails); continue;
         }
 
         /* 4. re-check the rate: only proceed on a valid, unchanged rate. */
@@ -499,7 +430,7 @@ int main(int argc, char **argv) {
 #ifdef BRIDGE_DIAG
                 if(rate_now > 0) rate_switches++;
 #endif
-                free(cb);free(win);free(outw);free(pb); pcm_close(pin);
+                pcm_close(pin);
                 if(rate_now <= 0) backoff(&fails);
                 continue;
             }
@@ -507,46 +438,42 @@ int main(int argc, char **argv) {
 
         /* 5. host live, rate settled -> open playback at that rate */
         struct pcm *pout=pcm_open(pc,pd,PCM_OUT,&cout);
-        if(!pout||!pcm_is_ready(pout)){
+        if(!ready_at_period(pout)){
             DLOG("playback open fail @%d: %s\n",rate,pout?pcm_get_error(pout):"null"); DFLUSH();
             if(pout) pcm_close(pout);
-            free(cb);free(win);free(outw);free(pb); pcm_close(pin); backoff(&fails); continue;
+            pcm_close(pin); backoff(&fails); continue;
         }
         /* 6. drop the backlog that piled up during pcm_open(card1) */
         if(pcm_stop(pin)!=0){ DLOG("DRAIN_FAIL(stop): %s\n",pcm_get_error(pin)); DFLUSH();
-            free(cb);free(win);free(outw);free(pb); pcm_close(pin); pcm_close(pout); backoff(&fails); continue; }
+            pcm_close(pin); pcm_close(pout); backoff(&fails); continue; }
         if(pcm_prepare(pin)!=0){ DLOG("DRAIN_FAIL(prepare): %s\n",pcm_get_error(pin)); DFLUSH();
-            free(cb);free(win);free(outw);free(pb); pcm_close(pin); pcm_close(pout); backoff(&fails); continue; }
+            pcm_close(pin); pcm_close(pout); backoff(&fails); continue; }
         fails = 0;
 
-        DLOG("uac2bridge %u.%u->%u.%u @%dHz 24bit ch%u pcount=%u buffer=%.2fms corr_span=%u(%.3fms) wl_target=%d wl_emerg=%d\n",
+        struct drift drift = drift_init((unsigned)rate, now_ms());
+        unsigned priming = pcount;
+        int seen_xruns = pcm_get_xruns(pout);
+        DLOG("uac2bridge %u.%u->%u.%u @%dHz 24bit ch%u pcount=%u buffer=%.2fms corr_span=%u(%.3fms) wl_target=%u wl_emerg=%u\n",
              cc,cd,pc,pd,rate,ch,pcount,
-             1000.0 * PERIOD * pcount / rate, corr_span, 1000.0 * corr_span / rate,
-             wl_target,wl_emerg);
+             1000.0 * drift.buffer / rate, drift.span, 1000.0 * drift.span / rate,
+             drift.target,drift.emergency);
         DFLUSH();
 
-        /* 7. controller state -- re-initialized every handshake / rate change, so no
-         * state (filter, credit, direction, timers) leaks across a rate switch. */
-        double filt = wl_target;
-        double cred = 0.0;
-        double corr_fps = 0.0;
-        int    dir  = 0;
-        double wl_last = now_ms();
-        double corr_last = wl_last;
-        double emerg_last = wl_last;
-        double wl_grace = now_ms() + WL_GRACE_MS;
 #ifdef BRIDGE_DIAG
         unsigned long loops=0;
         struct hist hr, hw; hreset(&hr); hreset(&hw);
         unsigned long n_drop=0, n_ins=0;
-        double wl_min=9e9, wl_max=0, last_w=0, t_report=now_ms();
-        double force_last=t_report;
+        int cap_min=INT32_MAX, cap_max=0, play_min=INT32_MAX;
+        double last_w=0, t_report=now_ms(), force_last=t_report, fir_max=0;
+        double fir_sum=0, cpu_sum=0, cpu_max=0, offcpu_max=0;
+        unsigned fir_count=0, fir_over=0;
         int xo_prev=0;
 #endif
         #define WD_SLOTS 16
         double wd_time[WD_SLOTS]; int wd_tot[WD_SLOTS];
         int wd_count=0, wd_idx=0; double wd_last=0, wd_grace=now_ms()+1000.0;
 
+        stream_priority(1);
         while(1){
             /* A host-selected rate change is a state transition, never audio at
              * the old PCM rate.  Close both sides and re-handshake immediately. */
@@ -560,104 +487,47 @@ int main(int argc, char **argv) {
                 }
             }
 
-            /* Accumulate correction credit continuously, not in controller-tick
-             * batches. This spaces single-frame corrections evenly in real time. */
-            double tc=now_ms();
-            {
-                double dt = tc - corr_last;
-                corr_last = tc;
-                if(tc >= wl_grace && dir != 0 && corr_fps > 0.0){
-                    cred += corr_fps * dt / 1000.0;
-                    if(cred > CORR_CREDIT_CAP) cred = CORR_CREDIT_CAP;
-                } else {
-                    cred = 0.0;
+            double tc = now_ms();
+            if(drift_sample_due(&drift, tc)){
+                int capture = available_frames(pin);
+                int play_free = -1;
+                if(drift_control_due(&drift, tc) && capture >= 0 &&
+                   capture < (int)drift.emergency){
+                    play_free = available_frames(pout);
+                    /* Discard a pair separated by a scheduling pause. */
+                    if(now_ms() - tc > 2.0) play_free = -1;
                 }
-            }
-
-            /* One ALSA water sample serves both controller and emergency checks
-             * when their timers coincide; never issue duplicate ioctls in a loop. */
-            int control_due = (tc - wl_last >= CONTROL_TICK_MS);
-            int emerg_due = (tc - emerg_last >= EMERG_POLL_MS);
-            unsigned int av=0; struct timespec ats;
-            int have_av = 0;
-            if(control_due || emerg_due)
-                have_av = (pcm_get_htimestamp(pin,&av,&ats)==0);
-            if(have_av && av >= (unsigned)wl_emerg){
-                /* At 7/8 only ~5-6ms remains at every supported rate. Waiting
-                 * hundreds of milliseconds cannot validate a spike; it merely
-                 * leaves the stream exposed to the next scheduler stall. Exit
-                 * immediately. cin.stop_threshold prevents silent overwrite if
-                 * a stall crosses the full-ring boundary before this sample. */
-                DLOG("CAPTURE_HIGH_WATER: avail=%u emergency=%d buffer=%d; re-handshaking\n",
-                     av,wl_emerg,wl_buf);
-                DFLUSH();
+                enum drift_status status = drift_sample(&drift, tc, capture, play_free);
+                if(status != DRIFT_OK){
+                    DLOG("drift recovery: %s capture=%d play_free=%d\n",
+                         status == DRIFT_HIGH ? "CAPTURE_HIGH_WATER" : "MISSING_LEVEL",
+                         capture, play_free);
 #ifdef BRIDGE_DIAG
-                highwater_recoveries++;
+                    if(status == DRIFT_HIGH) highwater_recoveries++;
 #endif
-                break;
-            }
-
-            /* ---- controller tick: normalized water level -> ppm correction ---- */
-            if(control_due){
-                if(have_av){
-                    filt += ((double)av - filt) / WL_FILTER_DIV;
-                    double corr_ppm=0.0; int cdir=0;
-                    /* Hysteresis: once a correction direction engages, keep
-                     * correcting until the level is back AT TARGET, not merely
-                     * back inside the outer thresholds. Without this the system
-                     * rested exactly on wl_high/wl_low -- the thinnest-margin
-                     * points -- and routine Android scheduler stalls tipped it
-                     * over the emergency mark (audible skip). */
-                    if(tc < wl_grace){ corr_ppm=0.0; cdir=0; }
-                    else if(filt > wl_high || (dir > 0 && filt > wl_target)){
-                        cdir=+1; corr_ppm=(filt > wl_hi2 ? CORR_STRONG_PPM : CORR_MILD_PPM);
-                    }
-                    else if(filt < wl_low || (dir < 0 && filt < wl_target)){
-                        cdir=-1; corr_ppm=(filt < wl_lo2 ? CORR_STRONG_PPM : CORR_MILD_PPM);
-                    }
-                    else { cdir=0; corr_ppm=0.0; }
-                    if(cdir != dir){
-                        cred = 0.0;  /* never spend credit accumulated for the other direction */
-                        corr_last = tc;
-                    }
-                    dir = cdir;
-                    corr_fps = correction_frames_per_sec((unsigned)rate, corr_ppm);
-#ifdef BRIDGE_DIAG
-                    if(av < wl_min) wl_min=av;
-                    if(av > wl_max) wl_max=av;
-#endif
+                    break;
                 }
-                wl_last = tc;
+#ifdef BRIDGE_DIAG
+                if(capture >= 0 && capture < cap_min) cap_min = capture;
+                if(capture > cap_max) cap_max = capture;
+                if(play_free >= 0 && play_free <= (int)drift.buffer){
+                    int queued = (int)drift.buffer - play_free;
+                    if(queued < play_min) play_min = queued;
+                }
+#endif
             }
 
-            /* The emergency timer only schedules the shared htimestamp sample.
-             * High water is handled above by a clean re-handshake; no whole
-             * period is ever discarded into the audible stream. */
-            if(emerg_due){
-                emerg_last = tc;
+            int delta = drift_step(&drift, tc);
+#ifdef BRIDGE_DIAG
+            if(force_dir){
+                delta = tc - force_last >= 1000.0 ? force_dir : 0;
+                if(delta) force_last = tc;
             }
-
-            /* ---- decide input/output block size from credit + direction ---- */
-            unsigned out_frames = PERIOD, read_frames = PERIOD;
-#ifdef BRIDGE_DIAG
-            if(force_dir && tc - force_last >= 1000.0){
-                out_frames=corr_span;
-                read_frames=(unsigned)((int)corr_span + force_dir);
-                force_last=tc;
-                if(force_dir>0) n_drop++; else n_ins++;
-            } else
+            if(delta > 0) n_drop++;
+            if(delta < 0) n_ins++;
 #endif
-            if(tc >= wl_grace && cred >= 1.0 && dir>0){
-                out_frames=corr_span; read_frames=corr_span+1; cred-=1.0;
-#ifdef BRIDGE_DIAG
-                n_drop++;
-#endif
-            } else if(tc >= wl_grace && cred >= 1.0 && dir<0){
-                out_frames=corr_span; read_frames=corr_span-1; cred-=1.0;
-#ifdef BRIDGE_DIAG
-                n_ins++;
-#endif
-            }
+            unsigned out_frames = delta ? drift.span : PERIOD;
+            unsigned read_frames = (unsigned)((int)out_frames + delta);
 
             double t0=now_ms();
             if(pcm_read(pin,cb,read_frames*cap_bpf())!=0){ DLOG("READ_FAIL: %s\n",pcm_get_error(pin)); DFLUSH(); break; }
@@ -667,38 +537,67 @@ int main(int argc, char **argv) {
 #endif
             if(read_ms > STALL_MS){ DLOG("HOST_STALL: %.0fms; re-reading rate\n", read_ms); DFLUSH(); break; }
 
-            /* Fast path: no correction this period. */
-            uint8_t *write_buf;
-            if(read_frames == out_frames){
-                unsigned n=out_frames*ch, i;
-                for(i=0;i<n;i++){
-                    int32_t v = cb[3*i] | (cb[3*i+1]<<8) | (cb[3*i+2]<<16);
-                    if(v & 0x800000) v |= 0xFF000000;
-                    pb[4*i]=v; pb[4*i+1]=v>>8; pb[4*i+2]=v>>16; pb[4*i+3]=v>>24;
-                }
-                write_buf = pb;
-            } else {
-                unsigned n=read_frames*ch, i;
-                for(i=0;i<n;i++) win[i]=unpack1(cb + i*3);
-                resample_correction(win,read_frames,outw,out_frames,ch);
-                { unsigned m=out_frames*ch, j;
-                  for(j=0;j<m;j++) pack_play(outw[j], pb + j*4); }
-                write_buf = pb;
+            /* One conversion on either path. The FIR writes native
+             * 32-bit playback words directly, without a packing pass. */
+            int32_t *samples = delta ? audio.input : audio.output;
+            for(unsigned i=0; i<read_frames*ch; ++i)
+                samples[i] = unpack1(cb + i*3);
+            if(delta){
+#ifdef BRIDGE_DIAG
+                double cpu_start = thread_ms();
+                double fir_start = now_ms();
+#endif
+                resample_correction(&audio.plan, audio.input, delta, audio.output);
+#ifdef BRIDGE_DIAG
+                double fir_ms = now_ms() - fir_start;
+                double cpu_ms = thread_ms() - cpu_start;
+                ++fir_count;
+                fir_sum += fir_ms;
+                cpu_sum += cpu_ms;
+                if(fir_ms >= 1000.0*out_frames/rate) ++fir_over;
+                if(fir_ms > fir_max) fir_max = fir_ms;
+                if(cpu_ms > cpu_max) cpu_max = cpu_ms;
+                if(fir_ms - cpu_ms > offcpu_max) offcpu_max = fir_ms - cpu_ms;
+#endif
             }
 
-            if(pcm_write(pout,write_buf,out_frames*play_bpf())!=0){ DLOG("WRITE_FAIL: %s\n",pcm_get_error(pout)); DFLUSH(); break; }
+            /* The final priming write starts the DAC. Build the capture
+             * reserve once here, while playback is still stopped. Otherwise
+             * even matched clocks need minutes of synthetic insertions. */
+            if(priming && --priming == 0){
+                unsigned wait = drift_prime_us(&drift, available_frames(pin));
+                if(wait) usleep(wait);
+                if(available_frames(pin) >= (int)drift.emergency){
+#ifdef BRIDGE_DIAG
+                    highwater_recoveries++;
+                    DLOG("CAPTURE_HIGH_WATER during priming\n");
+#endif
+                    break;
+                }
+            }
+            /* SET_CUR can arrive while a multi-period read is blocked. */
+            if(current_rate_load() != rate){
+#ifdef BRIDGE_DIAG
+                rate_switches++;
+#endif
+                break;
+            }
+            if(pcm_write(pout,audio.output,out_frames*play_bpf())!=0){ DLOG("WRITE_FAIL: %s\n",pcm_get_error(pout)); DFLUSH(); break; }
             double t2=now_ms();
 #ifdef BRIDGE_DIAG
             if(last_w>0) hadd(&hw, t2-last_w);
             last_w=t2;
-#endif
-#ifdef BRIDGE_DIAG
             loops++;
 #endif
 
             /* ---- XRUN-storm watchdog ---- */
             if(t2 - wd_last >= 150.0){
                 int xo = pcm_get_xruns(pout);
+                if(xo != seen_xruns){
+                    /* tinyalsa prepared playback again, invalidating the old queue. */
+                    drift = drift_init((unsigned)rate, t2);
+                    seen_xruns = xo;
+                }
                 int base = xo, found=0, k;
                 for(k=0;k<wd_count;k++){ int j=(wd_idx-1-k+2*WD_SLOTS)%WD_SLOTS;
                     if(t2 - wd_time[j] >= 2000.0){ base=wd_tot[j]; found=1; break; } }
@@ -718,16 +617,21 @@ int main(int argc, char **argv) {
 #ifdef BRIDGE_DIAG
             if(t2-t_report >= 10000.0){
                 int xo=pcm_get_xruns(pout);
-                DLOG("[STAT %.0fs] rate=%d loops=%lu wl_filt=%.0f wl=[%.0f..%.0f] dir=%d corr=%.2ffps drop=%lu ins=%lu highwater_recoveries=%lu XRUN=%d switches=%lu read_ms.max=%.1f wgap.max=%.1f\n",
-                     (t2-t_report)/1000.0, rate, loops, filt, wl_min, wl_max, dir, corr_fps,
-                     n_drop, n_ins, highwater_recoveries, xo-xo_prev, rate_switches, hr.max, hw.max);
+                DLOG("[STAT %.0fs] rate=%d loops=%lu wl_filt=%.0f cap=[%d..%d] play_min=%d ppm=%+.2f integral=%+.2f drop=%lu ins=%lu highwater_recoveries=%lu XRUN=%d switches=%lu read_ms.max=%.1f wgap.max=%.1f fir_ms.max=%.3f "
+                     "fir_n=%u fir_sum_ms=%.3f cpu_sum_ms=%.3f cpu_max_ms=%.3f offcpu_max_ms=%.3f fir_over=%u\n",
+                     (t2-t_report)/1000.0, rate, loops, drift.filter, cap_min, cap_max,
+                     play_min, drift.ppm, drift.integral_ppm,
+                     n_drop, n_ins, highwater_recoveries, xo-xo_prev, rate_switches, hr.max, hw.max, fir_max,
+                     fir_count, fir_sum, cpu_sum, cpu_max, offcpu_max, fir_over);
                 DFLUSH();
                 hreset(&hr); hreset(&hw);
-                n_drop=0; n_ins=0; wl_min=9e9; wl_max=0; xo_prev=xo; t_report=t2;
+                fir_count=fir_over=0;
+                fir_sum=cpu_sum=cpu_max=offcpu_max=0;
+                fir_max=0; n_drop=0; n_ins=0; cap_min=play_min=INT32_MAX; cap_max=0; xo_prev=xo; t_report=t2;
             }
 #endif
         }
-        free(cb); free(win); free(outw); free(pb);
+        stream_priority(0);
         pcm_close(pin); pcm_close(pout); usleep(100000);
     }
     return 0;

@@ -36,8 +36,8 @@ COMMON=(-O2 -Wall -Wextra -Werror -Wno-deprecated-declarations -static
         -I"$TINYALSA_DIR/include")
 
 "$CC_BIN" "${COMMON[@]}" -s -o "$OUT_DIR/uac2bridge" \
-  "${SOURCES[@]}" -ldl -lpthread
+  "${SOURCES[@]}" -ldl -lpthread -lm
 "$CC_BIN" "${COMMON[@]}" -DBRIDGE_DIAG -o "$OUT_DIR/uac2bridge-diag" \
-  "${SOURCES[@]}" -ldl -lpthread
+  "${SOURCES[@]}" -ldl -lpthread -lm
 
 sha256sum "$OUT_DIR/uac2bridge" "$OUT_DIR/uac2bridge-diag"

@@ -5,7 +5,7 @@
 #   docker/zxbuild fetch      clone/update the Sony kernel tree at its pinned commit
 #   docker/zxbuild kernel     build the kernel Image (GCC 4.9)
 #   docker/zxbuild bridge     build uac2bridge + uac2bridge-diag (GCC 5.4)
-#   docker/zxbuild test       build and run the resampler test
+#   docker/zxbuild test       run the drift and resampler tests
 #   docker/zxbuild all        images + fetch + kernel + bridge + test
 #   docker/zxbuild shell      open a shell in the build image
 #
@@ -78,9 +78,6 @@ require_kernel_src() {
     { echo "kernel tree missing; run: docker/zxbuild fetch" >&2; exit 1; }
 }
 
-TINYALSA_SOURCES="src/pcm.c src/pcm_hw.c src/pcm_plugin.c src/mixer.c \
-src/mixer_hw.c src/mixer_plugin.c src/limits.c src/snd_card_plugin.c"
-
 case "${1:-}" in
   images) build_images;;
   fetch)  fetch_kernel;;
@@ -97,18 +94,8 @@ case "${1:-}" in
     ;;
 
   test)
-    run_in "$IMAGE" sh -c "
-      set -e
-      [ -d $TINYALSA_SRC ] || { echo 'tinyalsa missing; run: docker/zxbuild bridge' >&2; exit 1; }
-      cd /work
-      srcs=''
-      for s in $TINYALSA_SOURCES; do srcs=\"\$srcs $TINYALSA_SRC/\$s\"; done
-      \$CC -O1 -g -fsanitize=address,undefined -I$TINYALSA_SRC/include \
-        -o /tmp/resampler-test tests/resampler-test.c \$srcs -ldl -lpthread
-      /tmp/resampler-test
-    "
+    run_in "$IMAGE" sh tests/run.sh
     ;;
-
   all)
     build_images; fetch_kernel
     run_in "$IMAGE" kernel/build.sh "$KERNEL_SRC/kernel_imx" /work/kernel/out
