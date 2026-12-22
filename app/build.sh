@@ -6,8 +6,10 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 SDK="${ANDROID_SDK:-$HOME/Library/Android/sdk}"
 BT="${ANDROID_BUILD_TOOLS:-$SDK/build-tools/37.0.0}"
 AJ="${ANDROID_PLATFORM_JAR:-$SDK/platforms/android-34/android.jar}"
-export JAVA_HOME="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}"
-export PATH="$JAVA_HOME/bin:$BT:$PATH"
+if [ -z "${JAVA_HOME:-}" ] && [ -d "/Applications/Android Studio.app/Contents/jbr/Contents/Home" ]; then
+  export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
+fi
+export PATH="${JAVA_HOME:+$JAVA_HOME/bin:}$BT:$PATH"
 KEYSTORE="${APK_KEYSTORE:-$DIR/local.keystore}"
 KEY_ALIAS="${APK_KEY_ALIAS:-zx500}"
 KEY_PASS="${APK_KEY_PASS:-android}"
@@ -19,7 +21,7 @@ rm -rf build
 mkdir -p build/classes
 [ -f "$KEYSTORE" ] || keytool -genkeypair -keystore "$KEYSTORE" \
   -storepass "$KEY_PASS" -keypass "$KEY_PASS" -alias "$KEY_ALIAS" \
-  -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=ZX500 USB-DAC local build"
+  -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=ZX DAC local build"
 # -J emits R.java for the string resources. The UI text lives in res/values
 # (English) and res/values-zh (Chinese); Android picks by system language.
 mkdir -p build/gen
@@ -40,4 +42,5 @@ zipalign -f 4 build/app-unsigned.apk build/app-aligned.apk
 apksigner sign --ks "$KEYSTORE" --ks-key-alias "$KEY_ALIAS" \
   --ks-pass "pass:$KEY_PASS" --key-pass "pass:$KEY_PASS" \
   --out "$OUTPUT" build/app-aligned.apk
+apksigner verify "$OUTPUT"
 echo "built $OUTPUT"

@@ -1,4 +1,4 @@
-# ZX500 USB-DAC build environment.
+# ZX DAC build environment.
 #
 # One image, Ubuntu 16.04, linux/arm64. It compiles the kernel, the bridge and
 # the resampler test natively — nothing here is cross-compiled from x86.
@@ -55,7 +55,7 @@ ENV ARCH=arm64 \
     KERNEL_CC=aarch64-linux-gnu-gcc-4.9 \
     CC=gcc \
     BUILD_CWD=/tmp
-LABEL org.opencontainers.image.title="ZX500 USB-DAC build environment"
+LABEL org.opencontainers.image.title="ZX DAC build environment"
 WORKDIR /work
 RUN aarch64-linux-gnu-gcc-4.9 --version | head -1 \
  && aarch64-linux-gnu-ld --version | head -1 \

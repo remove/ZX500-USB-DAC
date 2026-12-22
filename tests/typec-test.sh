@@ -132,4 +132,44 @@ rmdir "$G/functions"
 set_dac_sink 1
 off
 [ "$(cat "$tmp/dac_sink_only")" = 0 ]
-echo 'Type-C sink policy, CC renegotiation and rollback PASS'
+
+# A transient failure recovers. A persistent one must not re-enable USB
+# autostart on the next boot after the user has selected Normal.
+FLAG=$tmp/flag
+busy=0
+live=0
+sleep(){ :; }
+svc(){ :; }
+getprop(){ echo serial; }
+bt_running(){ return 1; }
+bridge_pid(){ [ "$live" = 1 ]; }
+dac_running(){ bridge_pid; }
+kill_bridges(){ live=0; }
+restore_radio(){ :; }
+unbind_udc(){ [ "$busy" = 0 ]; }
+set_dac_sink(){
+    [ "$1" = 0 ] || exit 31
+    attempts=$((attempts+1))
+    [ "$attempts" -gt "$failures" ]
+}
+mkdir -p "$G/strings/0x409"
+echo android > "$G/UDC"
+for failures in 1 3; do
+    attempts=0
+    live=1
+    touch "$FLAG"
+    mkdir -p "$G/functions/uac2.0"
+    busy=1
+    if select_mode normal 2>/dev/null; then exit 32; fi
+    [ -f "$FLAG" ] && [ "$live" = 1 ] && [ "$attempts" = 0 ] || exit 33
+    busy=0
+    if select_mode normal 2>/dev/null; then
+        [ "$failures" = 1 ] && [ "$attempts" = 2 ] || exit 34
+    else
+        [ "$failures" = 3 ] && [ "$attempts" = 3 ] || exit 35
+    fi
+    [ ! -f "$FLAG" ] && [ "$live" = 0 ] || exit 36
+done
+rm -f "$G/strings/0x409/product" "$G/strings/0x409/serialnumber"
+rmdir "$G/functions" "$G/strings/0x409" "$G/strings"
+echo 'Type-C sink policy, CC renegotiation, retries and autostart rollback PASS'

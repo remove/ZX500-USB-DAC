@@ -11,7 +11,10 @@ the Linux I/O integration against the pinned tinyalsa version.
 `sh tests/typec-test.sh` compiles the FUSB303D transition helpers from the
 kernel patch with simulated registers. It checks role restoration, a player
 already acting as host, repeated requests, failed I/O, readback mismatches
-and a failed CC restart. The controller tests use temporary files.
+and a failed CC restart. Temporary controller fixtures cover the old kernel,
+startup rollback and three attempts to restore the port. A failed unbind
+must retain USB autostart. Selecting Normal after a successful unbind
+must clear it even if Type-C restoration still fails.
 
 For hardware testing, run `sh /data/local/tmp/usb-dac.sh status` as root.
 Check `dac_sink_only=1 port_role=sink` in USB DAC mode. With a phone acting
@@ -138,7 +141,7 @@ java -ea -cp "$classes" com.zx.dac.ChargeStepsTest
 `sh tests/mode-test.sh` exercises the controller with simulated workers, including
 missing files, startup rollback, pairing restart and boot flags. It runs as part
 of `tests/run.sh`. With a JDK, run `sh tests/stream-test.sh` separately to check
-USB capture timing, Bluetooth payload rates, codec changes, pauses, disconnects
+charge steps, USB capture timing, Bluetooth payload rates, codec changes, pauses, disconnects
 and handling of device names. Neither test connects to a player.
 
 ### Two Bluetooth sources

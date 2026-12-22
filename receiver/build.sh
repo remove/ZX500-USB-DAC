@@ -30,8 +30,8 @@ fetch ffmpeg https://ffmpeg.org/releases/ffmpeg-7.1.3.tar.xz \
     f0bf043299db9e3caacb435a712fc541fbb07df613c4b893e8b77e67baf3adbe
 python3 "$here/isolate-seps.py"
 python3 "$here/vectors.py" generate
-docker run --rm --network none --platform linux/arm64 -v "$out:/build" -v "$root:/src:ro" \
-    -w /build zx500-usb-dac:build bash /src/receiver/native.sh
+"${DOCKER:-docker}" run --rm --network none --platform linux/arm64 -v "$out:/build" -v "$root:/src:ro" \
+    -w /build "${IMAGE:-zx500-usb-dac:build}" bash /src/receiver/native.sh
 python3 "$here/vectors.py" check
 bash "$here/java.sh" "$out"
 shasum -a 256 zx-sink receiver.jar > receiver.sha256

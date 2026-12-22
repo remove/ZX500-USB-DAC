@@ -1,19 +1,24 @@
-# ZX500 USB-DAC
+<p align="center"><img src="docs/images/zx-dac.svg" width="88" height="88" alt="ZX DAC"></p>
+<h1 align="center">ZX DAC</h1>
 
-[English](README.md) | **简体中文**
+<p align="center"><a href="README.md">English</a> · <strong>简体中文</strong></p>
 
-把 **Sony NW-ZX505** 用作 Mac 或 Windows 11 电脑的 USB DAC。耳机接在 Walkman 上，电脑选择 **ZX500 USB-DAC** 作为声音输出，就能直接在电脑上调音量、静音和切换采样率。
+让 **Sony Walkman NW-ZX505** 接收电脑或手机的声音。用 USB 播放最高 **24 位 / 384 kHz** 的立体声 PCM，或用蓝牙同时连接两台音源。想听本地音乐时，在播放器上点一下就能切回普通模式。
 
-| 功能 | 说明 |
-|---|---|
-| 蓝牙接收（可选） | ZX DAC 2.7.1 可切换 LDAC、AAC、标准 aptX 及 SBC 接收模式，编码由手机协商 |
-| USB 音频 | 一个 USB Audio Class 2（UAC2）输出设备，双声道 24 位 PCM |
-| 采样率 | 44.1、48、88.2、96、176.4、192、352.8、384 kHz |
-| 音量控制 | 电脑直接控制 Sony 硬件音量和静音，可在 ZX DAC 应用里设置音量上限 |
-| 播放 | 自动跟随电脑切换采样率，持续补偿两端的时钟偏差 |
-| 实测机型 | NW-ZX505，**4.04.00 国行固件**。其他机型和固件尚未验证 |
+**[首次安装](#首次安装) · [升级到 2.7.2](https://github.com/remove/ZX-DAC/releases/tag/v2.7.2) · [日常使用](#日常使用) · [构建与测试](#构建与测试) · [播放实测](#播放实测) · [诊断](#诊断)**
 
-[首次安装](#首次安装) · [升级说明](https://github.com/remove/ZX500-USB-DAC/releases/latest) · [日常使用](#日常使用) · [播放实测](#播放实测) · [诊断](#诊断)
+| USB DAC · 384 kHz PCM | 蓝牙 DAC · 双设备连接 | 普通模式 · 本地播放 |
+|:---:|:---:|:---:|
+| [![接收 24 位 USB 音频](docs/images/usb.png)](docs/images/usb.png) | [![两台音源已连接，当前播放 LDAC 96 kHz](docs/images/bluetooth.png)](docs/images/bluetooth.png) | [![本地播放、文件传输与全局设置](docs/images/normal.png)](docs/images/normal.png) |
+
+## 2.7.2 功能一览
+
+- **手机直连**。进入 USB DAC 后，ZX505 保持 USB 外设角色。接上支持 USB 音频的手机即可播放，通常无需再手动切换 USB 控制方。
+- **电脑播放**。macOS 和 Windows 11 可控制音量与静音。支持 44.1、48、88.2、96、176.4、192、352.8 和 384 kHz，自动跟随主机切换采样率并补偿时钟漂移。
+- **蓝牙接收**。支持 LDAC、AAC、标准 aptX 和 SBC。两台音源可同时连接，暂停一台再播放另一台即可切换。新配对需手动开放，窗口最长两分钟。[接收器需在本地构建](#构建与测试)。
+- **实时状态与全局设置**。查看当前音源、编码、采样率和实测码率。在三种模式下都可设置耳机音量上限、充电停止与恢复电量，也可在本次连接中仅用播放器电池供电。
+
+实测机型为 **NW-ZX505 国行 4.04.00**。其他机型和固件尚未验证。
 
 > [!WARNING]
 > 从原厂系统首次安装需要解锁引导程序、关闭验证启动并更换内核，期间会**两次清空播放器**。请先备份数据，阅读[安全与恢复](#安全与恢复)。
@@ -25,8 +30,8 @@
 在电脑上获取源码和预编译文件，并核对校验值。
 
 ```bash
-git clone https://github.com/remove/ZX500-USB-DAC.git
-cd ZX500-USB-DAC
+git clone https://github.com/remove/ZX-DAC.git
+cd ZX-DAC
 shasum -a 256 -c SHA256SUMS
 ```
 
@@ -73,7 +78,9 @@ fastboot reboot
 
 如果 Walkman 标志停留一两分钟仍无变化，长按电源键强制重启，进入恢复模式。重置完成后，再次完成初始化并[开启 USB 调试](#enable-adb)。
 
-### 3. 编译并打包内核
+### 3. 构建并打包
+
+完整构建包括 USB 和蓝牙接收、控制应用及回归测试。先按[构建与测试](#构建与测试)准备 JDK、Android SDK 和 FFmpeg。只用 USB 和本地播放时，将下面的 `all` 换成 `usb`，使用仓库附带的 APK 即可。
 
 ```bash
 docker/zxbuild all &&
@@ -81,7 +88,7 @@ kernel/pack-boot.py /path/to/boot.img \
   kernel/out/arch/arm64/boot/Image boot-zx500-usb-dac.img
 ```
 
-首次构建会下载数 GB 文件，编译内核和两个版本的桥接程序，并运行[音频回归测试](tests/README.md)。请把 `/path/to/boot.img` 换成已校验的原厂镜像路径。打包工具会替换内核，并保留 Sony 原有的 ramdisk 偏移位置。
+将 `/path/to/boot.img` 替换为已校验的原厂镜像路径。打包工具只替换内核区域，保留 Sony 的 ramdisk 偏移。
 
 ### 4. 刷入内核并安装 KernelSU
 
@@ -102,9 +109,9 @@ adb install KernelSU_v0.6.7_11210-release.apk
 
 在播放器上打开 **KernelSU**，授予 **shell** root 权限。
 
-### 5. 部署应用和开机服务
+### 5. 部署应用、接收器和开机服务
 
-**从 1.1 升级**时请注意，仓库中的 ZX DAC 2.7.1 使用了新的签名密钥。若旧版签名不同，先卸载旧版 ZX DAC（`com.zx.dac`），再部署并重新授予 root 权限。卸载会清除应用私有数据，保留 `/data/adb/` 下的音量上限和充电设置。
+默认部署仓库内签名的 `ZX-DAC.apk`。存在已校验的本地蓝牙构建时会一并安装接收器，否则保留设备上已有的接收器。
 
 ```bash
 ./deploy.sh
@@ -122,11 +129,11 @@ adb install KernelSU_v0.6.7_11210-release.apk
 - **Windows 11** — 在“声音”设置中选择输出设备和音频格式。
 - **Walkman** — 打开 **ZX DAC**，点击顶部模式按钮即可切换，无需重启。先暂停当前音源并调低音量。
 
-### ZX DAC 2.7.1 三种模式
+### ZX DAC 2.7.2 三种模式
 
 | 模式 | 操作与状态 |
 |---|---|
-| USB DAC | 电脑选择 **ZX500 USB-DAC**。显示 USB 主机连接状态、PCM、采样率和实测码率。启用 USB DAC 开机自启。 |
+| USB DAC | 手机通过 USB 直连，电脑选择 **ZX500 USB-DAC**。显示 USB 主机连接状态、PCM、采样率和实测码率。启用 USB DAC 开机自启。 |
 | 蓝牙 DAC | 两台手机依次连接 **ZX505 BT DAC**。应用在上方标出播放设备、编码、采样率及实测码率，另一台显示“已连接”。默认只允许已配对设备回连。点“配对新设备”可开放配对两分钟，同时最多连接两台。连满后立即关闭配对，断开一台也不会自动开放。 |
 | 普通模式 | 停止两种接收器，恢复本机播放，保留全局设置。文件传输可在系统 USB 设置中开启。 |
 
@@ -134,7 +141,7 @@ adb install KernelSU_v0.6.7_11210-release.apk
 
 蓝牙 DAC 独占蓝牙控制器，应用会在关闭已开启的系统蓝牙前提示，正常切出时恢复。蓝牙 DAC 和普通模式均取消 USB 自启，下次开机进入普通模式。蓝牙配对记录保留。
 
-**首次启用蓝牙**需要[本地构建接收器](receiver/README.zh-CN.md#本地构建)。先运行 `./receiver/build.sh` 再运行 `./deploy.sh`，已有新版应用及控制脚本时只需在普通模式运行 `./receiver/run.sh install`。APK 单独安装不包含接收器。缺少本地构建时，部署脚本会保留播放器上的接收器。
+已安装应用和控制脚本的用户，可在普通模式下运行 `docker/zxbuild receiver` 和 `./receiver/run.sh install` 单独添加蓝牙功能。需要先构建工具链镜像并准备[构建依赖](#构建与测试)。
 
 界面每秒左右刷新。蓝牙按最近约两秒收到的编码音频字节计速，排除 RTP 头，保留 AAC 的 LATM 封装。USB 按实际采集帧数和硬件时间戳计算，每帧 2 × 24 位。电脑持续输出数字静音时仍有数据，USB 音频接口不提供电脑名称。
 
@@ -152,11 +159,13 @@ adb install KernelSU_v0.6.7_11210-release.apk
 
 ### 手机通过 USB 连接
 
-先在播放器上进入 **USB DAC**，再用支持数据传输的 USB-C 线直连支持 USB 主机和 USB 音频的手机。手机作为主机，ZX505 作为音频外设。部分手机需要先打开 OTG。如果手机显示 **USB 控制方**，应由手机控制。
+先在播放器上进入 **USB DAC**，再用支持数据传输的 USB-C 线直连支持 USB 主机和 USB 音频的手机。手机作为主机，ZX505 作为音频外设。部分手机需要先打开 OTG。若未识别，检查手机上的 **USB 控制方** 是否为 **此设备**。
 
 这项功能需要同时更新[内核](kernel/zx500-typec.patch)和[控制脚本](usb-dac.sh)。USB DAC 启动后，ZX505 的 Type-C 端口固定为受电端，反复插拔也不会主动给手机供电。若启动时播放器已经是主机，驱动会短暂断开并重新协商。开机自启生效前仍由系统分配角色。切回普通或蓝牙模式会恢复进入 USB DAC 前的端口设置。旧内核沿用系统的双角色协商。
 
-手机作为主机时仍可能给播放器供电。如需减少手机耗电，可使用下方的 **仅用电池供电**。目前已通过模拟测试，手机实机插拔和播放仍待验证。
+手机作为主机时仍可能给播放器供电。如需减少手机耗电，可使用下方的 **仅用电池供电**。已在 ZX505 上验证手机直连时的角色选择。
+
+排查连接时，可在播放器的 root 终端运行 `sh /data/local/tmp/usb-dac.sh status`。USB DAC 模式应显示 `dac_sink_only=1 port_role=sink`。其中 `connect_to=source` 指**对端**是供电方。若显示 `unsupported`，请核对是否已刷入包含 Type-C 补丁的内核。
 
 ### 用播放器电池连接手机
 
@@ -178,7 +187,7 @@ adb install KernelSU_v0.6.7_11210-release.apk
 
 在 NW-ZX505（4.04.00 国行）电量 100% 时实测，播放 384 kHz 静音流期间关闭再开启保护，`ICHG` 从 0 恢复到 960 mA 再回到 0。USB 输入上限保持 1.5 A，采集和播放流均未重启。尚未验证电量自然跨过两个阈值的全过程，也未测量长时间播放时的实际电池电流。
 
-全局设置需要同时更新 [ZX DAC 2.7.1](ZX-DAC.apk)、[控制脚本](usb-dac.sh)、[开机服务](usb-dac-service.sh) 和内核。无论是否开启 USB DAC 自启，开机服务都会恢复音量上限、充电保护和恢复 USB 供电的电量。
+全局设置需要同时更新 [ZX DAC 2.7.2](ZX-DAC.apk)、[控制脚本](usb-dac.sh)、[开机服务](usb-dac-service.sh) 和内核。无论是否开启 USB DAC 自启，开机服务都会恢复音量上限、充电保护和恢复 USB 供电的电量。
 
 `appstatus` 的 `CHARGE` 和 `CHARGEACTIVE` 分别为保存和生效的“上限:恢复点”。`0:0` 表示关闭。点击刷新查看电量及状态。`ICHG` 是设定的充电电流（µA），不能用来测量实际电池电流。
 
@@ -256,17 +265,24 @@ su -c 'sh /data/local/tmp/usb-dac.sh chargelimit off'    # 关闭充电保护
 
 ## 构建与测试
 
-```bash
-docker/zxbuild images    # 构建工具链镜像
-docker/zxbuild fetch     # 获取指定版本的内核源码
-docker/zxbuild kernel    # 产出 kernel/out/arch/arm64/boot/Image
-docker/zxbuild bridge    # 产出 bridge/uac2bridge、bridge/uac2bridge-diag
-docker/zxbuild test      # 漂移控制和重采样测试
-docker/zxbuild all       # 以上全部
-docker/zxbuild shell     # 进入镜像的 shell
-```
+`docker/zxbuild all` 从仓库根目录启动，编译内核、两份 USB 桥接程序、蓝牙接收器和 Android 应用。它会运行[回归测试](tests/README.md)，不会连接或刷写播放器。内核和音频代码在 Linux ARM64 容器中编译，Java、APK 打包和测试音频生成在宿主机执行。
 
-本地安装了支持 ASan 和 UBSan 的 C 编译器后，可直接运行 `tests/run.sh`。测试与桥接程序共用同一套头文件。覆盖范围和判定标准见[测试说明](tests/README.md)。
+完整构建在[首次安装](#首次安装)的基础上还需要 JDK 17 或更高版本、Android SDK Platform 34、Build Tools 37.0.0、`curl`、`shasum`，以及含 AAC、aptX 和 SBC 编码器的 FFmpeg。将 `JAVA_HOME` 设为 JDK 目录，`ANDROID_SDK` 设为 SDK 根目录。也可分别指定 `ANDROID_PLATFORM_JAR` 和 `ANDROID_BUILD_TOOLS`。
+
+| 命令 | 内容 |
+|---|---|
+| `docker/zxbuild all` | 完整构建，包含下方 USB、蓝牙、应用和测试步骤 |
+| `docker/zxbuild usb` | 工具链镜像、内核源码、内核、USB 桥接及 C 和 Shell 测试，可配合仓库 APK 使用 |
+| `docker/zxbuild images` · `docker/zxbuild fetch` | 分别准备工具链镜像和固定版本内核源码 |
+| `docker/zxbuild kernel` | 依次应用 USB 音频、充电保护、电池供电、全局音量和 Type-C 补丁，生成 `kernel/out/arch/arm64/boot/Image` |
+| `docker/zxbuild bridge` | 生成 `bridge/uac2bridge` 和 `bridge/uac2bridge-diag` |
+| `docker/zxbuild receiver` | 在 `receiver/.build/` 生成 `zx-sink` 和 `receiver.jar`，验证双音源切换和 18 组音频样本 |
+| `docker/zxbuild app` | 在本地签名并校验 `app/out/ZX-DAC.apk`，保留仓库根目录的发布版 |
+| `docker/zxbuild test` · `docker/zxbuild java-test` | 分别测试设备策略、漂移补偿和 FIR，以及充电档位、USB 和蓝牙状态 |
+
+单独构建内核、桥接、接收器或运行容器测试前需先执行 `docker/zxbuild images`，内核另需 `docker/zxbuild fetch`。已有匹配缓存时可用 `ZX_USE_CACHE=1 docker/zxbuild all` 跳过镜像构建和内核仓库更新。宿主机有 C 编译器、ASan 和 UBSan 时可直接运行 `tests/run.sh`。
+
+若使用自己签名的应用，首次部署时运行 `APK_PATH="$PWD/app/out/ZX-DAC.apk" ./deploy.sh`。请备份 `app/local.keystore`，或设置 `APK_KEYSTORE`、`APK_KEY_ALIAS` 和 `APK_KEY_PASS`。不同签名无法直接覆盖安装。仓库的 `SHA256SUMS` 校验发布文件，本地签名的 APK 哈希会不同。
 
 | 组件 | 固定版本 |
 |---|---|
@@ -277,11 +293,10 @@ docker/zxbuild shell     # 进入镜像的 shell
 
 [Dockerfile](docker/Dockerfile) 使用 Ubuntu 16.04，因为 Sony 启动镜像只为内核预留了 28,940,800 字节，GCC 4.9 编译的内核可以装入该空间。内核源码和 tinyalsa 保存在 Docker 数据卷 `zx500-src` 中。刷机和部署在宿主机执行。
 
-重新构建后，运行 `shasum -a 256 -c SHA256SUMS` 核对发布文件。单独构建应用需准备 Android SDK build-tools 37、platform 34 和 JDK，再运行 `app/build.sh`。请保留 `app/local.keystore` 供后续覆盖安装，或自行配置 `APK_KEYSTORE`、`APK_KEY_ALIAS` 和 `APK_KEY_PASS`。
 
 ### 源码索引
 
-[音频桥接](bridge/uac2bridge.c) · [漂移控制](bridge/drift.h) · [FIR 插值](bridge/resampler.h) · [内核补丁](kernel/zx500-usb-dac.patch) · [USB 控制](usb-dac.sh) · [开机服务](usb-dac-service.sh) · [Android 应用](app/)
+[音频桥接](bridge/uac2bridge.c) · [漂移控制](bridge/drift.h) · [FIR 插值](bridge/resampler.h) · [内核补丁](kernel/zx500-usb-dac.patch) · [USB 控制](usb-dac.sh) · [开机服务](usb-dac-service.sh) · [Android 应用](app/) · [蓝牙接收器](receiver/) · [Type-C 角色](kernel/zx500-typec.patch)
 
 ## 安全与恢复
 
@@ -294,9 +309,11 @@ docker/zxbuild shell     # 进入镜像的 shell
 
 GPL-2.0，见 [LICENSE](LICENSE)。
 
-`kernel/zx500-usb-dac.patch` 是 Linux 内核的派生作品，必然为 GPL-2.0；仓库其余部分
+`kernel/zx500-usb-dac.patch` 是 Linux 内核的派生作品，必然为 GPL-2.0。仓库其余部分
 同样以该许可证发布。bridge 静态链接
 [tinyalsa](https://github.com/tinyalsa/tinyalsa)（BSD-3-Clause），在构建时获取，
 未内置于本仓库。Sony 的固件与原厂 boot 镜像属于专有内容，不在此分发。
+
+蓝牙接收器在本地下载并校验第三方依赖。仓库与 Release 不含 BTstack、LDAC 解码库或链接后的蓝牙接收器二进制。请在构建前查看[接收器依赖和使用限制](receiver/README.zh-CN.md#实现和依赖)。
 
 [walkman]: https://github.com/97lily/2019_android_walkman

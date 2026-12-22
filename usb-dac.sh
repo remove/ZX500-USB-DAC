@@ -132,6 +132,15 @@ set_dac_sink(){
   write_attr_checked "$TYPEC_DIR/dac_sink_only" "$1" || return 1
   [ "$1" = 0 ] || [ "$(cat "$TYPEC_DIR/port_role" 2>/dev/null)" = sink ]
 }
+restore_typec(){
+  # The driver retains the saved PORTROLE until a verified restore succeeds.
+  for attempt in 1 2 3; do
+    set_dac_sink 0 && return 0
+    [ "$attempt" = 3 ] || sleep 0.1
+  done
+  echo "Type-C restore failed. Retry off or restart the player." >&2
+  return 1
+}
 
 # Global charging policy. Sony's diagnostic VBUS override disconnects
 # input power, so never use it as a fallback on older kernels.
@@ -285,7 +294,7 @@ abort_start(){
   if unbind_udc; then
     clear_links
     rmdir "$G/functions/uac2.0" 2>/dev/null
-    set_dac_sink 0 || set -- "$1; Type-C restore failed"
+    restore_typec || set -- "$1; Type-C restore failed"
     # Only meaningful once the ordinary gadget was actually dismantled. Without
     # this the device is left with no gadget at all: no DAC, no MTP, no adb, and
     # nothing the user can do but reboot.
@@ -449,7 +458,7 @@ on(){
 
 off(){
   if ! bridge_pid >/dev/null && [ ! -d "$G/functions/uac2.0" ]; then
-    set_dac_sink 0
+    restore_typec
     return $?
   fi
   # Keep the consumer alive unless/until the host endpoint is confirmed gone.
@@ -463,7 +472,7 @@ off(){
   clear_links; rmdir "$G/functions/uac2.0" 2>/dev/null
   # Restore Android USB even if the controller needs another restore attempt.
   SINK_ERROR=0
-  set_dac_sink 0 || SINK_ERROR=1
+  restore_typec || SINK_ERROR=1
   write_attr_checked "$G/strings/0x409/product" WALKMAN || return 1
   write_attr_checked "$G/strings/0x409/serialnumber" "$(getprop ro.serialno)" || return 1
   # Hand control back to Android without automatically granting MTP access.
@@ -476,10 +485,7 @@ off(){
     ln -s "$G/functions/ffs.adb" "$G/configs/b.1/f1" || return 1
     echo "$UDC" > "$G/UDC" || return 1
   fi
-  if [ "$SINK_ERROR" = 1 ]; then
-    echo "USB-DAC OFF, Type-C restore failed. Retry off." >&2
-    return 1
-  fi
+  [ "$SINK_ERROR" = 0 ] || return 1
   echo "USB-DAC OFF"
   return 0
 }
@@ -526,7 +532,16 @@ select_mode(){
   fi
   WAS_USB=0
   if dac_running; then WAS_USB=1; fi
-  off || return 1
+  if ! off; then
+    # Once DAC is down the app already shows Normal and disables its tab.
+    # Honour the user's boot choice even if restoring Type-C took an error.
+    # A failed unbind must leave the running DAC and its flag alone.
+    if [ "$1" = normal ] && ! bridge_pid >/dev/null && [ ! -d "$G/functions/uac2.0" ]; then
+      rm -f "$FLAG"
+      restore_radio
+    fi
+    return 1
+  fi
   if [ "$1" = normal ]; then
     rm -f "$FLAG" && restore_radio
     return $?

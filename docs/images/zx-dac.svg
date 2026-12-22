@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="108" height="108" viewBox="0 0 108 108" role="img" aria-label="ZX DAC">
+  <!-- Android adaptive icon from app/res/mipmap-anydpi-v26/ic_launcher.xml -->
+  <rect width="108" height="108" rx="24" fill="#161616"/>
+  <path d="M30,51v6 M38,44v20 M46,34v40 M54,46v16 M62,39v30 M70,47v14 M78,52v4"
+        fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round"/>
+</svg>

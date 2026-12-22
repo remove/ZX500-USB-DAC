@@ -1,19 +1,24 @@
-# ZX500 USB-DAC
+<p align="center"><img src="docs/images/zx-dac.svg" width="88" height="88" alt="ZX DAC"></p>
+<h1 align="center">ZX DAC</h1>
 
-**English** | [简体中文](README.zh-CN.md)
+<p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
 
-Use a **Sony NW-ZX505** as a USB DAC for macOS or Windows 11. Select **ZX500 USB-DAC** as the audio output, plug your headphones into the Walkman, and control playback from the computer.
+Listen to your computer or phone through a **Sony Walkman NW-ZX505**. Play stereo PCM over USB at up to **24-bit / 384 kHz**, keep two Bluetooth sources connected, or tap Normal to return to local playback.
 
-| Feature | What to expect |
-|---|---|
-| Optional Bluetooth receiver | ZX DAC 2.7.1 supports LDAC, AAC, classic aptX and SBC negotiated by the phone. |
-| USB audio | One USB Audio Class 2 (UAC2) output, stereo 24-bit PCM |
-| Sample rates | 44.1, 48, 88.2, 96, 176.4, 192, 352.8 and 384 kHz |
-| Volume | Host volume and mute control the Sony hardware. Set a ceiling in the ZX DAC app. |
-| Playback | The bridge follows sample-rate changes and compensates for clock drift automatically. |
-| Tested player | NW-ZX505 running **4.04.00 CHN**. Other firmware and models are unverified. |
+**[First installation](#first-installation) · [Upgrade to 2.7.2](https://github.com/remove/ZX-DAC/releases/tag/v2.7.2) · [Daily use](#daily-use) · [Build and test](#build-and-test) · [Playback measurements](#playback-measurements) · [Diagnostics](#diagnostics)**
 
-[First installation](#first-installation) · [Upgrade instructions](https://github.com/remove/ZX500-USB-DAC/releases/latest) · [Daily use](#daily-use) · [Playback measurements](#playback-measurements) · [Diagnostics](#diagnostics)
+| USB DAC · 384 kHz PCM | BT DAC · Two sources | Normal · Local playback |
+|:---:|:---:|:---:|
+| [![Receiving 24-bit USB audio](docs/images/usb.png)](docs/images/usb.png) | [![Two sources connected with LDAC playing at 96 kHz](docs/images/bluetooth.png)](docs/images/bluetooth.png) | [![Local playback, file transfer and global settings](docs/images/normal.png)](docs/images/normal.png) |
+
+## Features in 2.7.2
+
+- **USB from a phone.** In USB DAC mode the ZX505 stays in the USB device role. A compatible phone can play audio without having to switch USB control manually on each connection.
+- **Desktop playback.** Control volume and mute from macOS or Windows 11. The bridge tracks the host rate at 44.1, 48, 88.2, 96, 176.4, 192, 352.8 and 384 kHz and compensates for clock drift.
+- **Bluetooth reception.** Use LDAC, AAC, classic aptX or SBC. Keep two sources connected and pause one to play the other. New pairing opens on demand for up to two minutes. [Build the receiver locally](#build-and-test).
+- **Live readings and global settings.** Check the active source, codec, sample rate and measured bitrate. Set a headphone volume ceiling, charging thresholds and a battery-only option for the current connection in any mode.
+
+Tested on the **NW-ZX505 running 4.04.00 CHN**. Other models and firmware remain unverified.
 
 > [!WARNING]
 > A first installation from stock firmware unlocks the bootloader, disables verified boot, replaces the kernel and **erases the player twice**. Back up your data and read [Safety and recovery](#safety-and-recovery) before starting.
@@ -25,8 +30,8 @@ Use a **Sony NW-ZX505** as a USB DAC for macOS or Windows 11. Select **ZX500 USB
 Get the source and the prebuilt player files on your computer.
 
 ```bash
-git clone https://github.com/remove/ZX500-USB-DAC.git
-cd ZX500-USB-DAC
+git clone https://github.com/remove/ZX-DAC.git
+cd ZX-DAC
 shasum -a 256 -c SHA256SUMS
 ```
 
@@ -73,7 +78,9 @@ Both flags are required. Fastboot resolves `vbmeta` to the active slot. Android 
 
 If the Walkman logo stays on screen for a minute or two, hold the power button to restart into recovery. After the reset, complete setup and [enable USB debugging](#enable-adb) again.
 
-### 3. Build and pack the kernel
+### 3. Build and pack
+
+The full build includes USB audio, Bluetooth reception, the control app and regression tests. Prepare the JDK, Android SDK and FFmpeg as described in [Build and test](#build-and-test). For USB and local playback only, replace `all` with `usb` and use the included APK.
 
 ```bash
 docker/zxbuild all &&
@@ -81,7 +88,7 @@ kernel/pack-boot.py /path/to/boot.img \
   kernel/out/arch/arm64/boot/Image boot-zx500-usb-dac.img
 ```
 
-The first build downloads several GB, compiles the kernel and both bridge binaries, and runs the [audio tests](tests/README.md). Replace `/path/to/boot.img` with the verified stock image path. The packer replaces the kernel while preserving Sony's original ramdisk offset.
+Replace `/path/to/boot.img` with the verified stock image path. The packer replaces the kernel while preserving Sony’s ramdisk offset.
 
 ### 4. Flash the kernel and install KernelSU
 
@@ -102,9 +109,9 @@ adb install KernelSU_v0.6.7_11210-release.apk
 
 Open **KernelSU** on the player and grant root access to **shell**.
 
-### 5. Deploy the app and startup service
+### 5. Deploy the app, receiver and startup service
 
-**Upgrading from 1.1** requires a one-time reinstall if the signing certificate differs. ZX DAC 2.7.1 uses a new signing key. Uninstall the older ZX DAC (`com.zx.dac`) before deploying, then grant root again. Uninstalling clears private app data and preserves the volume ceiling and charge settings in `/data/adb/`.
+Deployment uses the signed `ZX-DAC.apk` included in the repository. It installs a verified local receiver build when available and otherwise preserves the installed receiver.
 
 ```bash
 ./deploy.sh
@@ -122,11 +129,11 @@ Open **ZX DAC** and grant it root access in KernelSU. Select **ZX500 USB-DAC** o
 - **Windows 11** — Select the output and format in Sound settings.
 - **On the Walkman** — Pause playback and lower the volume, then tap a mode in **ZX DAC**. Switching takes effect without a reboot.
 
-### ZX DAC 2.7.1 modes
+### ZX DAC 2.7.2 modes
 
 | Mode | Operation |
 |---|---|
-| USB DAC | Select **ZX500 USB-DAC** on the computer. The app shows host connection, PCM, sample rate and measured bitrate. USB DAC starts automatically on boot. |
+| USB DAC | Connect a phone over USB or select **ZX500 USB-DAC** on the computer. The app shows host connection, PCM, sample rate and measured bitrate. USB DAC starts automatically on boot. |
 | BT DAC | Connect up to two phones to **ZX505 BT DAC**. The top row identifies the playing source and the card shows its codec, sample rate and measured bitrate. Only paired devices may reconnect by default. Tap **Pair new device** to allow pairing for up to two minutes. The window closes when both slots fill and stays closed after either phone disconnects. |
 | Normal | Stop both receivers and return to local playback with global settings intact. Choose file transfer in Android USB settings if needed. |
 
@@ -134,7 +141,7 @@ Open **ZX DAC** and grant it root access in KernelSU. Select **ZX500 USB-DAC** o
 
 BT DAC takes control of the radio. The app asks before turning off system Bluetooth and restores it on exit. Both BT DAC and Normal select Normal for the next boot. Pairings are retained.
 
-**Bluetooth setup** requires a [local receiver build](receiver/README.zh-CN.md). Run `./receiver/build.sh` before `./deploy.sh`. With the updated app and controller installed, run `./receiver/run.sh install` in Normal mode after building. The APK excludes the receiver. Deployment preserves any installed receiver when no local build exists.
+To add Bluetooth later, prepare the [build tools](#build-and-test) and Docker image, switch to Normal, then run `docker/zxbuild receiver` and `./receiver/run.sh install`.
 
 The app refreshes about once per second. Bluetooth bitrate uses roughly two seconds of received encoded payload, excluding RTP headers and including AAC LATM framing. USB uses captured frames and their ALSA timestamps at 48 bits per stereo frame. Silent PCM still counts. The USB audio interface does not supply the computer name.
 
@@ -152,11 +159,13 @@ The default ceiling is **100** on Sony's 0–120 scale (−10 dB). Each step is 
 
 ### Connecting a phone over USB
 
-Select **USB DAC** on the player, then connect a phone that supports USB host mode and USB audio with a data-capable USB-C cable. The phone acts as the host and the ZX505 as the audio device. Some phones require OTG to be enabled. If the phone shows **USB controlled by**, select **This device** on the phone.
+Select **USB DAC** on the player, then connect a phone that supports USB host mode and USB audio with a data-capable USB-C cable. The phone acts as the host and the ZX505 as the audio device. Some phones require OTG to be enabled. If detection fails, check that **USB controlled by** on the phone shows **This device**.
 
 This requires both the [kernel patch](kernel/zx500-typec.patch) and the [controller](usb-dac.sh). While USB DAC is active, the ZX505 stays in sink mode across reconnects so it cannot supply power to the phone. If the player is already hosting when USB DAC starts, the driver briefly disconnects to renegotiate. Android controls the role until autostart runs. Normal and Bluetooth modes restore the previous port configuration. Older kernels retain their existing dual-role behavior.
 
-The phone may still supply power to the player. To reduce that load, see **Use battery only** below. The role changes have been tested in simulation. Repeated connections and playback with a phone still need hardware testing.
+The phone may still supply power to the player. To reduce that load, see **Use battery only** below. USB role selection was verified with a phone connected to the ZX505.
+
+To check the connection, run `sh /data/local/tmp/usb-dac.sh status` as root on the player. USB DAC mode should show `dac_sink_only=1 port_role=sink`. The value `connect_to=source` describes the **other device**. If you see `unsupported`, check that the installed kernel has the Type-C patch.
 
 ### Using the player’s battery with a phone
 
@@ -178,7 +187,7 @@ While awake with input power and protection enabled, the charger thread checks t
 
 On the NW-ZX505 (4.04.00 CHN) at 100% battery, disabling and re-enabling protection during a 384 kHz silent stream changed `ICHG` from 0 to 960 mA and back to 0. The USB input limit stayed at 1.5 A. Capture and playback continued without restarting. Natural crossings of both thresholds and long-term battery current remain unverified.
 
-Update [ZX DAC 2.7.1](ZX-DAC.apk), the [controller](usb-dac.sh), the [boot service](usb-dac-service.sh) and the kernel together. The boot service restores volume and charge limits and the USB return level even when USB DAC autostart is disabled.
+Update [ZX DAC 2.7.2](ZX-DAC.apk), the [controller](usb-dac.sh), the [boot service](usb-dac-service.sh) and the kernel together. The boot service restores volume and charge limits and the USB return level even when USB DAC autostart is disabled.
 
 In `appstatus`, `CHARGE` is the saved stop:resume pair and `CHARGEACTIVE` is the kernel setting. `0:0` means disabled. Refresh to see the latest battery status. `ICHG` is the programmed charge current in µA, not a measurement of battery current.
 
@@ -256,17 +265,24 @@ Leave the argument empty to measure real drift. `-1` forces expansion and `+1` f
 
 ## Build and test
 
-```bash
-docker/zxbuild images    # build the toolchain image
-docker/zxbuild fetch     # clone the Sony kernel tree at its pinned commit
-docker/zxbuild kernel    # -> kernel/out/arch/arm64/boot/Image
-docker/zxbuild bridge    # -> bridge/uac2bridge, bridge/uac2bridge-diag
-docker/zxbuild test      # drift and resampler tests
-docker/zxbuild all       # everything above
-docker/zxbuild shell     # a shell inside the image
-```
+Run `docker/zxbuild all` from the repository root to build the kernel, both USB bridges, Bluetooth receiver and Android app and run the [regression tests](tests/README.md). It does not connect to or flash the player. The kernel and native audio code build in a Linux ARM64 container. Java compilation, APK signing and audio vector generation run on the host.
 
-Run `tests/run.sh` for a local check with a C compiler, ASan and UBSan. The tests build against the same headers as the bridge. See [tests/README.md](tests/README.md) for coverage and thresholds.
+In addition to the [first installation prerequisites](#what-you-need), install JDK 17 or later, Android SDK Platform 34, Build Tools 37.0.0, `curl`, `shasum` and FFmpeg with AAC, aptX and SBC encoders. Set `JAVA_HOME` to the JDK directory and `ANDROID_SDK` to the SDK root. Override `ANDROID_PLATFORM_JAR` and `ANDROID_BUILD_TOOLS` for nonstandard layouts.
+
+| Command | Result |
+|---|---|
+| `docker/zxbuild all` | Full build including USB, Bluetooth, app and tests |
+| `docker/zxbuild usb` | Toolchain image, kernel checkout, kernel, USB bridges and C and shell tests. Use the included APK. |
+| `docker/zxbuild images` · `docker/zxbuild fetch` | Prepare the toolchain image and pinned kernel checkout respectively |
+| `docker/zxbuild kernel` | Apply the USB audio, charging, battery power, volume and Type-C patches and build `kernel/out/arch/arm64/boot/Image` |
+| `docker/zxbuild bridge` | Build `bridge/uac2bridge` and `bridge/uac2bridge-diag` |
+| `docker/zxbuild receiver` | Build `zx-sink` and `receiver.jar` in `receiver/.build/`, test two-source handoff and verify 18 audio vectors |
+| `docker/zxbuild app` | Sign and verify `app/out/ZX-DAC.apk` locally, keeping the root release APK intact |
+| `docker/zxbuild test` · `docker/zxbuild java-test` | Test device policies, drift and FIR in Docker, then charging steps and USB/Bluetooth readings on the host |
+
+Run `docker/zxbuild images` before individual native builds or container tests. The kernel also needs `docker/zxbuild fetch`. With matching caches, `ZX_USE_CACHE=1 docker/zxbuild all` skips the image build and kernel fetch. Run `tests/run.sh` directly on a host with a C compiler, ASan and UBSan.
+
+To install your own APK on first deployment, run `APK_PATH="$PWD/app/out/ZX-DAC.apk" ./deploy.sh`. Back up `app/local.keystore` or configure `APK_KEYSTORE`, `APK_KEY_ALIAS` and `APK_KEY_PASS`. An app update requires the same signing key. The repository’s `SHA256SUMS` covers release files. A locally signed APK will have a different hash.
 
 | Component | Pinned to |
 |---|---|
@@ -277,11 +293,10 @@ Run `tests/run.sh` for a local check with a C compiler, ASan and UBSan. The test
 
 The [Dockerfile](docker/Dockerfile) uses Ubuntu 16.04 because the Sony boot image reserves only 28,940,800 bytes for the kernel. GCC 4.9 produces an image that fits. The kernel tree and tinyalsa live in the `zx500-src` Docker volume. Flash and deploy from the host computer.
 
-After rebuilding, run `shasum -a 256 -c SHA256SUMS` to verify the release files. To rebuild the app separately, run `app/build.sh` with Android SDK build-tools 37, platform 34 and a JDK. Keep `app/local.keystore` for later updates or configure `APK_KEYSTORE`, `APK_KEY_ALIAS` and `APK_KEY_PASS`.
 
 ### Source files
 
-[USB audio bridge](bridge/uac2bridge.c) · [Drift controller](bridge/drift.h) · [FIR interpolator](bridge/resampler.h) · [Kernel patch](kernel/zx500-usb-dac.patch) · [USB controls](usb-dac.sh) · [Boot service](usb-dac-service.sh) · [Android app](app/)
+[USB audio bridge](bridge/uac2bridge.c) · [Drift controller](bridge/drift.h) · [FIR interpolator](bridge/resampler.h) · [Kernel patch](kernel/zx500-usb-dac.patch) · [USB controls](usb-dac.sh) · [Boot service](usb-dac-service.sh) · [Android app](app/) · [Bluetooth receiver](receiver/) · [Type-C roles](kernel/zx500-typec.patch)
 
 ## Safety and recovery
 
@@ -295,9 +310,11 @@ After rebuilding, run `shasum -a 256 -c SHA256SUMS` to verify the release files.
 GPL-2.0 — see [LICENSE](LICENSE).
 
 `kernel/zx500-usb-dac.patch` is a derivative work of the Linux kernel and is
-necessarily GPL-2.0; the rest of the repository is released under the same
+necessarily GPL-2.0. The rest of the repository is released under the same
 licence. The bridge statically links [tinyalsa](https://github.com/tinyalsa/tinyalsa)
 (BSD-3-Clause), fetched at build time rather than vendored here. Sony's firmware
 and stock boot image are proprietary and are not redistributed.
+
+The receiver build downloads and verifies third-party dependencies locally. The repository and releases exclude BTstack, the LDAC decoder and linked receiver binaries. See the [receiver build notes](receiver/README.zh-CN.md) and the upstream terms for [BTstack](https://github.com/bluekitchen/btstack/tree/51e11ce3692abfe31b4ee3d66cffdeb1ae1626f2), [FFmpeg](https://ffmpeg.org/) and [libldac-dec](https://github.com/O2C14/libldac-dec/tree/8c15f53b97c8322c18cff3fddf6d7129dbd3d349) before building.
 
 [walkman]: https://github.com/97lily/2019_android_walkman

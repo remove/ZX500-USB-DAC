@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
-# Run the ZX500 USB-DAC build steps inside the pinned container.
+# ZX DAC builds. Android SDK tasks run on the host.
 #
 #   docker/zxbuild images     build the toolchain image
 #   docker/zxbuild fetch      clone/update the Sony kernel tree at its pinned commit
 #   docker/zxbuild kernel     build the kernel Image (GCC 4.9)
 #   docker/zxbuild bridge     build uac2bridge + uac2bridge-diag (GCC 5.4)
-#   docker/zxbuild test       run the drift and resampler tests
-#   docker/zxbuild all        images + fetch + kernel + bridge + test
+#   docker/zxbuild test       run device policy and audio tests
+#   docker/zxbuild java-test  test charging steps and stream metrics
+#   docker/zxbuild app        sign a local APK in app/out/
+#   docker/zxbuild receiver   build and test the Bluetooth receiver
+#   docker/zxbuild usb        images + fetch + kernel + bridge + test
+#   docker/zxbuild all        usb + java-test + receiver + app
 #   docker/zxbuild shell      open a shell in the build image
 #
 # Flashing and deployment are NOT containerised: fastboot and adb need USB
@@ -26,6 +30,36 @@ KERNEL_REPO=https://github.com/97lily/2019_android_walkman.git
 KERNEL_COMMIT=1b316da17a6f4c50511f46498de0a16dd53231d9
 KERNEL_SRC=/src/2019_android_walkman
 TINYALSA_SRC=/src/tinyalsa
+export DOCKER IMAGE
+if [ -z "${JAVA_HOME:-}" ] && [ -d "/Applications/Android Studio.app/Contents/jbr/Contents/Home" ]; then
+  export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
+fi
+if [ -n "${JAVA_HOME:-}" ]; then export PATH="$JAVA_HOME/bin:$PATH"; fi
+
+build_app() {
+  mkdir -p "$ROOT/app/out"
+  APK_PATH="${APK_PATH:-$ROOT/app/out/ZX-DAC.apk}" "$ROOT/app/build.sh"
+}
+
+check_android() {
+  local sdk="${ANDROID_SDK:-$HOME/Library/Android/sdk}" tool
+  local tools="${ANDROID_BUILD_TOOLS:-$sdk/build-tools/37.0.0}"
+  [ -r "${ANDROID_PLATFORM_JAR:-$sdk/platforms/android-34/android.jar}" ] ||
+    { echo 'Set ANDROID_SDK or ANDROID_PLATFORM_JAR to locate API 34.' >&2; exit 1; }
+  for tool in javac java keytool aapt d8 zipalign apksigner; do
+    PATH="$tools:$PATH" command -v "$tool" >/dev/null ||
+      { echo "Missing $tool. Check JAVA_HOME and ANDROID_BUILD_TOOLS." >&2; exit 1; }
+  done
+}
+
+check_receiver() {
+  local encoders codec
+  encoders=$(ffmpeg -hide_banner -encoders)
+  for codec in aac aptx sbc; do
+    grep -Eq "[[:space:]]$codec[[:space:]]" <<<"$encoders" ||
+      { echo "Missing FFmpeg encoder: $codec" >&2; exit 1; }
+  done
+}
 
 # Checked per action rather than up front, so plain `zxbuild` still prints usage
 # on a machine without a container runtime.
@@ -78,6 +112,15 @@ require_kernel_src() {
     { echo "kernel tree missing; run: docker/zxbuild fetch" >&2; exit 1; }
 }
 
+build_kernel() {
+  # Keep the kernel's intermediate files on Linux, not the shared host mount.
+  run_in "$IMAGE" bash -ec '
+    kernel/build.sh "$1" /tmp/zx-kernel
+    mkdir -p kernel/out/arch/arm64/boot
+    cp /tmp/zx-kernel/arch/arm64/boot/Image kernel/out/arch/arm64/boot/Image
+  ' bash "$KERNEL_SRC/kernel_imx"
+}
+
 case "${1:-}" in
   images) build_images;;
   fetch)  fetch_kernel;;
@@ -85,7 +128,7 @@ case "${1:-}" in
   kernel)
     require_kernel_src
     # build.sh applies the release patch idempotently and enforces the slot size.
-    run_in "$IMAGE" kernel/build.sh "$KERNEL_SRC/kernel_imx" /work/kernel/out
+    build_kernel
     ;;
 
   bridge)
@@ -96,16 +139,30 @@ case "${1:-}" in
   test)
     run_in "$IMAGE" sh tests/run.sh
     ;;
-  all)
-    build_images; fetch_kernel
-    run_in "$IMAGE" kernel/build.sh "$KERNEL_SRC/kernel_imx" /work/kernel/out
+  java-test) sh "$ROOT/tests/stream-test.sh";;
+  app) check_android; build_app;;
+  receiver) check_android; check_receiver; "$ROOT/receiver/build.sh";;
+  usb|all)
+    if [ "$1" = all ]; then check_android; check_receiver; fi
+    if [ "${ZX_USE_CACHE:-0}" = 1 ]; then
+      require_kernel_src
+      run_in "$IMAGE" sh -ec 'test "$(git -C "$1" rev-parse HEAD)" = "$2"' sh "$KERNEL_SRC" "$KERNEL_COMMIT"
+    else
+      build_images; fetch_kernel
+    fi
+    build_kernel
     run_in "$IMAGE" bridge/build.sh "$TINYALSA_SRC"
-    "$0" test
+    run_in "$IMAGE" sh tests/run.sh
+    if [ "$1" = all ]; then
+      sh "$ROOT/tests/stream-test.sh"
+      "$ROOT/receiver/build.sh"
+      build_app
+    fi
     ;;
 
   shell)
     run_in "$IMAGE" bash
     ;;
 
-  *) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1;;
+  *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1;;
 esac
