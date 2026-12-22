@@ -30,9 +30,12 @@ for item in aac:2 aptx:3 sbc:4; do
 done
 bt=btstack/src
 posix=btstack/platform/posix
-gcc "${flags[@]}" -I"$bt" -I"$posix" "$src/sink.c" \
+stack=(zx_acceptor.c \
     "$bt"/{ad_parser,btstack_linked_list,btstack_memory,btstack_memory_pool,btstack_run_loop,btstack_util,btstack_tlv,hci,hci_cmd,hci_dump,l2cap,l2cap_signaling}.c \
-    "$bt"/classic/{a2dp,a2dp_sink,avdtp,avdtp_acceptor,avdtp_initiator,avdtp_sink,avdtp_util,avrcp,avrcp_controller,avrcp_target,btstack_link_key_db_tlv,sdp_client,sdp_server,sdp_util}.c \
+    "$bt"/classic/{a2dp,a2dp_sink,avdtp,avdtp_initiator,avdtp_sink,avdtp_util,avrcp,avrcp_controller,avrcp_target,btstack_link_key_db_tlv,sdp_client,sdp_server,sdp_util}.c \
     "$posix"/{btstack_run_loop_posix,btstack_tlv_posix}.c \
-    "${objects[@]}" "${libs[@]}" -o zx-sink
+    "${objects[@]}" "${libs[@]}")
+gcc "${flags[@]}" -I"$bt" -I"$posix" "$src/sink.c" "${stack[@]}" -o zx-sink
+gcc "${flags[@]}" -I"$bt" -I"$posix" /src/tests/multipoint.c "${stack[@]}" -o multipoint-test
+./multipoint-test
 strip zx-sink

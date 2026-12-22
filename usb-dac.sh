@@ -6,7 +6,8 @@
 #   usb-dac.sh off                 tear down USB audio now
 #   usb-dac.sh select usb|bt|normal   mutually exclusive, immediate mode switch
 #   usb-dac.sh chargelimit off | <stop> <resume>
-#   usb-dac.sh status | appstatus
+#   usb-dac.sh battery on | off | resume <5..99>
+#   usb-dac.sh maxvol <1..120> | restore | status | appstatus
 G=/config/usb_gadget/g1
 UDC=ci_hdrc.0
 # The release kernel is output-only (one host Playback device, no mic) and
@@ -62,11 +63,9 @@ ERRFILE=/data/adb/usbdac.lasterror
 # Set once on() has taken the ordinary gadget down, so failures know they have
 # something to put back. Empty means USB was never touched and must be left alone.
 USBCFG_PREV=
-# Highest Sony hardware volume index the host's slider is allowed to reach. The
-# host range is always anchored at index 0 (-60 dB) and one 0.5 dB step is one
-# index, so this alone decides how loud USB playback can get. Written to configfs
-# before bind; the kernel advertises it and the bridge reads it back from the
-# control. Only `maxvol` writes the file, so a normal boot performs no flash write.
+# The shared Sony codec enforces this limit live. USB also advertises it
+# as the host slider maximum at bind time.
+MAXVOL_NODE=/sys/module/snd_soc_cxd3778gf/parameters/zx_volume_limit
 MAXVOL_FILE=/data/adb/usbdac.maxvol
 MAXVOL_DEFAULT=100                      # -10 dB; Sony's own scale ends at 120
 MAXVOL_LIMIT=120                        # 0 dB, full scale
@@ -82,10 +81,12 @@ read_ctl(){
   tinymix -D 1 "$1" 2>/dev/null | sed 's/.*: *//; s/[^0-9].*//'
 }
 
+valid_maxvol(){
+  case "$1" in [1-9]|[1-9][0-9]|1[01][0-9]|120) return 0;; *) return 1;; esac
+}
 read_maxvol(){
-  RM=$(cat "$MAXVOL_FILE" 2>/dev/null)
-  case "$RM" in ''|*[!0-9]*) RM=$MAXVOL_DEFAULT;; esac
-  [ "$RM" -ge 1 ] && [ "$RM" -le "$MAXVOL_LIMIT" ] || RM=$MAXVOL_DEFAULT
+  RM=$(cat "$MAXVOL_FILE" 2>/dev/null) || RM=
+  valid_maxvol "$RM" || RM=$MAXVOL_DEFAULT
   printf '%s\n' "$RM"
 }
 mixer(){ tinymix -D 1 "$@" >/dev/null 2>&1; }
@@ -122,18 +123,22 @@ write_attr_checked(){
   [ "$(cat "$1" 2>/dev/null)" = "$2" ]
 }
 
-# DAC-only battery protection. Sony's diagnostic VBUS override disconnects
+# Global charging policy. Sony's diagnostic VBUS override disconnects
 # input power, so never use it as a fallback on older kernels.
 CHARGE_FILE=/data/adb/usbdac.charge
 CHARGER=/sys/class/power_supply/bq25898-charger
 CHARGE_NODE=$CHARGER/device/dac_charge_limits
+BATTERY_NODE=$CHARGER/device/dac_battery_only
+RESUME_NODE=$CHARGER/device/dac_battery_resume
+RESUME_FILE=/data/adb/usbdac.battery_resume
+USB_STATE=/sys/class/udc/$UDC/state
 BATTERY=/sys/class/power_supply/max1704x_battery
 
 valid_charge(){
   case "$1" in
     0:0) return 0;;
     [5-9][0-9]:[4-9][0-9])
-      [ "${1%:*}" -le 95 ] && [ "${1#*:}" -le "$((${1%:*} - 5))" ];;
+      [ "${1%:*}" -le 95 ] && [ "${1#*:}" -lt "${1%:*}" ];;
     *) return 1;;
   esac
 }
@@ -150,6 +155,65 @@ apply_charge(){
 dac_running(){
   [ "$(getprop sys.usb.config)" = none ] && bridge_pid >/dev/null 2>&1
 }
+# Persist only the USB return threshold. The switch belongs to this connection.
+valid_battery_resume(){
+  case "$1" in [5-9]|[1-9][0-9]) return 0;; *) return 1;; esac
+}
+restore_battery_resume(){
+  [ -e "$RESUME_NODE" ] || return 0  # older fixed-threshold kernel
+  level=$(cat "$RESUME_FILE" 2>/dev/null) || level=10
+  valid_battery_resume "$level" || level=10
+  [ "$(cat "$RESUME_NODE" 2>/dev/null)" = "$level" ] ||
+    write_attr_checked "$RESUME_NODE" "$level"
+}
+# Stage before touching hardware. A lower ceiling or higher return threshold
+# can immediately change playback volume or the source of power.
+save_setting(){
+  local node="$1" file="$2" validate="$3" value="$4" previous
+  "$validate" "$value" && [ -w "$node" ] || return 1
+  previous=$(cat "$node" 2>/dev/null) || return 1
+  "$validate" "$previous" || return 1
+  if [ "$previous" = "$value" ] && [ "$(cat "$file" 2>/dev/null)" = "$value" ]; then
+    return 0
+  fi
+  if ! (umask 077; mkdir -p "${file%/*}" &&
+        printf '%s\n' "$value" > "$file.$$"); then
+    rm -f "$file.$$"
+    return 1
+  fi
+  if ! write_attr_checked "$node" "$value" ||
+     ! mv -f "$file.$$" "$file"; then
+    rm -f "$file.$$"
+    write_attr_checked "$node" "$previous" || echo "Cannot restore $node" >&2
+    return 1
+  fi
+}
+set_maxvol(){
+  [ "$#" = 1 ] && save_setting "$MAXVOL_NODE" "$MAXVOL_FILE" valid_maxvol "$1" || return 1
+  echo "MAXVOL=$1"
+}
+restore_globals(){
+  local ceiling failed=0
+  apply_charge "$(read_charge)" || failed=1
+  restore_battery_resume || failed=1
+  ceiling=$(read_maxvol)
+  [ "$(cat "$MAXVOL_NODE" 2>/dev/null)" = "$ceiling" ] ||
+    write_attr_checked "$MAXVOL_NODE" "$ceiling" || failed=1
+  return "$failed"
+}
+set_battery(){
+  case "$#:${1:-}" in
+    2:resume) save_setting "$RESUME_NODE" "$RESUME_FILE" valid_battery_resume "$2" ;;
+    1:on)
+      [ "$(cat "$CHARGER/online" 2>/dev/null)" = 1 ] || return 1
+      restore_battery_resume || return 1
+      [ -w "$BATTERY_NODE" ] && write_attr_checked "$BATTERY_NODE" 1 ;;
+    1:off)
+      [ -e "$BATTERY_NODE" ] || return 0
+      write_attr_checked "$BATTERY_NODE" 0 ;;
+    *) return 1 ;;
+  esac
+}
 set_charge(){
   case "$#:${1:-}" in
     1:off) requested=0:0;;
@@ -157,15 +221,13 @@ set_charge(){
     *) requested=invalid;;
   esac
   valid_charge "$requested" || {
-    echo "usage: chargelimit off | <stop 50..95> <resume 40..stop-5>" >&2; return 1;
+    echo "usage: chargelimit off | <stop 50..95> <resume 40..stop-1>" >&2; return 1;
   }
   previous=$(cat "$CHARGE_NODE" 2>/dev/null)
   valid_charge "$previous" && [ -w "$CHARGE_NODE" ] || {
     echo "ERROR: charge limit kernel interface unavailable" >&2; return 1;
   }
-  target=0:0
-  if dac_running; then target=$requested; fi
-  if ! apply_charge "$target"; then
+  if ! apply_charge "$requested"; then
     apply_charge "$previous" || echo "ERROR: charge rollback failed" >&2
     echo "ERROR: cannot apply charge limits" >&2; return 1
   fi
@@ -209,7 +271,6 @@ unbind_udc(){
 # safe state: no bridge and no bound UAC gadget. Never leave the host streaming
 # into a bound function with no consumer. Callers print the reason and return.
 abort_start(){
-  apply_charge 0:0 || echo "WARNING: cannot restore charging" >&2
   kill_bridges
   if unbind_udc; then
     clear_links
@@ -370,7 +431,6 @@ on(){
   fi
   echo "USB-DAC ON: ${RATE}Hz/24bit amp=$AMP UDC=$(cat "$G/UDC") bridge=$BPID"
   clear_failure
-  apply_charge "$(read_charge)" || echo "WARNING: charge limit unavailable" >&2
   restart_adbd_tcp_after_gadget
   return 0
 }
@@ -385,7 +445,6 @@ off(){
     return 1
   fi
   kill_bridges
-  apply_charge 0:0 || echo "WARNING: cannot restore charging" >&2
   clear_links; rmdir "$G/functions/uac2.0" 2>/dev/null
   write_attr_checked "$G/strings/0x409/product" WALKMAN || return 1
   write_attr_checked "$G/strings/0x409/serialnumber" "$(getprop ro.serialno)" || return 1
@@ -427,6 +486,10 @@ select_mode(){
     *) return 2 ;;
   esac
   if bt_running; then
+    if [ "$1" = pair ] && grep -q '^BTMULTI=1$' /dev/.zx-bt-status 2>/dev/null; then
+      sh "$BT_DIR/device.sh" pair
+      return $?
+    fi
     if [ "$1" = bt ] && ! dac_running; then
       rm -f "$FLAG"
       return $?
@@ -460,11 +523,14 @@ select_mode(){
 
 appstatus(){
   if bt_running; then MODE=BT; elif dac_running; then MODE=DAC; else MODE=MTP; fi
-  echo "CONTROL=2"
+  echo "CONTROL=3"
+  echo "USBPOWER=$(cat "$CHARGER/online" 2>/dev/null)"
+  echo "BATTERYONLY=$(cat "$BATTERY_NODE" 2>/dev/null)"
+  echo "BATTERYRESUME=$(cat "$RESUME_NODE" 2>/dev/null)"
   if [ "$MODE" = BT ]; then
     cat /dev/.zx-bt-status 2>/dev/null
   elif [ "$MODE" = DAC ]; then
-    echo "USBSTATE=$(cat /sys/class/udc/$UDC/state 2>/dev/null)"
+    echo "USBSTATE=$(cat "$USB_STATE" 2>/dev/null)"
     # Take the hardware pointer and its timestamp from the same ALSA snapshot.
     awk '/^hw_ptr/{print "USBFRAMES=" $3} /^tstamp/{print "USBTIME=" $3}' \
       /proc/asound/card2/pcm0c/sub0/status 2>/dev/null
@@ -489,21 +555,15 @@ appstatus(){
     [ -n "$HR" ] || HR=$(awk '/^rate/{print $2}' /proc/asound/card2/pcm0c/sub0/hw_params 2>/dev/null)
   fi
   echo "MODE=$MODE"; echo "RATE=${R:-48000}"; echo "BITS=24"; echo "AUTOSTART=$AS"; echo "HOSTRATE=${HR:-0}"
-  # MAXVOL is what is configured; MAXVOLACTIVE is what the running gadget was
-  # actually built with. They differ between changing the ceiling and restarting
-  # DAC mode, which is exactly when someone would wonder why nothing changed.
-  MVA=
-  if [ "$MODE" = DAC ]; then
-    CVM=$(cat "$G/functions/uac2.0/c_volume_max" 2>/dev/null)
-    case "$CVM" in ''|*[!0-9-]*) ;; *) MVA=$(( CVM / 128 + 120 ));; esac
-  fi
-  echo "MAXVOL=$(read_maxvol)"; echo "MAXVOLACTIVE=${MVA:-}"; echo "MAXVOLLIMIT=$MAXVOL_LIMIT"
+  echo "MAXVOL=$(read_maxvol)"
+  echo "MAXVOLACTIVE=$(cat "$MAXVOL_NODE" 2>/dev/null)"
+  echo "MAXVOLLIMIT=$MAXVOL_LIMIT"
   echo "LASTERROR=$(cat "$ERRFILE" 2>/dev/null)"
   echo "DRIFT=fine"; echo "VOLUME=${VOL:-}"; echo "MUTE=${MUTEV:-}"
 }
 
 case "${1:-status}" in
-  select|on|dac|mtp|off)
+  select|on|dac|mtp|off|battery|chargelimit|maxvol|restore)
     exec 0<>/dev/.zx-mode-lock
     flock -n 0 || { echo "Mode change in progress" >&2; exit 1; } ;;
 esac
@@ -519,23 +579,14 @@ case "${1:-status}" in
   mtp)  rm -f "$FLAG" || { echo "ERROR: cannot clear DAC autostart" >&2; exit 1; }
         echo "MTP set for next reboot (current USB-DAC remains active)";;
   off)  off;;
-  # Persist the ceiling. This is the only path that writes it, so a normal boot
-  # still performs no flash write. Takes effect the next time DAC mode starts.
-  maxvol)
-    NV=$2
-    case "$NV" in ''|*[!0-9]*) echo "usage: $0 maxvol <1-$MAXVOL_LIMIT>" >&2; exit 1;; esac
-    [ "$NV" -ge 1 ] && [ "$NV" -le "$MAXVOL_LIMIT" ] ||
-      { echo "ERROR: maxvol must be 1..$MAXVOL_LIMIT (Sony hardware index)" >&2; exit 1; }
-    if [ "$(cat "$MAXVOL_FILE" 2>/dev/null)" != "$NV" ]; then
-      mkdir -p /data/adb; printf '%s\n' "$NV" > "$MAXVOL_FILE" ||
-        { echo "ERROR: cannot persist maxvol" >&2; exit 1; }
-    fi
-    echo "MAXVOL=$NV (applies when DAC mode next starts)";;
+  restore) restore_globals || exit 1;;
+  maxvol) shift; set_maxvol "$@" || { echo "Cannot apply volume limit (1..120)" >&2; exit 1; };;
+  battery) shift; set_battery "$@" || { echo "Cannot switch power source" >&2; exit 1; };;
   chargelimit) shift; set_charge "$@" || exit 1;;
   appstatus) appstatus;;
   watch) while :; do appstatus; echo END_STATUS || exit 0; sleep 1; done;;
   status)
     echo "bridge=$(bridge_pid) drift=fine"; echo "config=$(getprop sys.usb.config)"; echo "UDC=$(cat "$G/UDC" 2>/dev/null)"
     cat /proc/asound/cards 2>/dev/null | grep -E "UAC2|cxd";;
-  *) echo "usage: $0 select usb|bt|pair|normal | on|dac|mtp|off|status|appstatus|watch|chargelimit off|chargelimit <stop> <resume>|maxvol <1-$MAXVOL_LIMIT>" >&2; exit 1;;
+  *) echo "usage: $0 select usb|bt|pair|normal | on|dac|mtp|off|restore|status|appstatus|watch|battery on|battery off|battery resume <5..99>|chargelimit off|chargelimit <stop> <resume>|maxvol <1-$MAXVOL_LIMIT>" >&2; exit 1;;
 esac

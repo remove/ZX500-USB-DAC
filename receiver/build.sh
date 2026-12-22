@@ -28,6 +28,7 @@ fetch encoder https://codeload.github.com/wdv4758h/libldac/tar.gz/8bd45f45c0384e
     5bbda1d74d9a37ba5785f1939e3854785f2682704a88176463d42eebd7440643
 fetch ffmpeg https://ffmpeg.org/releases/ffmpeg-7.1.3.tar.xz \
     f0bf043299db9e3caacb435a712fc541fbb07df613c4b893e8b77e67baf3adbe
+python3 "$here/isolate-seps.py"
 python3 "$here/vectors.py" generate
 docker run --rm --network none --platform linux/arm64 -v "$out:/build" -v "$root:/src:ro" \
     -w /build zx500-usb-dac:build bash /src/receiver/native.sh

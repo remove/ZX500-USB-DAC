@@ -3,73 +3,74 @@
 <resources>
 
     <string name="section_max_volume">音量上限</string>
-    <string name="btn_refresh">刷新状态</string>
+    <string name="btn_refresh">刷新</string>
 
-    <string name="status_reading">读取状态中…</string>
+    <string name="status_reading">读取中…</string>
     <string name="status_no_root">无法读取状态。\n请在 KernelSU 里给本应用授予 root。\n\n%1$s</string>
 
     <string name="volume_muted">静音 (%1$s)</string>
     <string name="value_none">—</string>
 
-    <string name="maxvol_label">音量上限 %1$d / %2$d（%3$.1f dB）</string>
-    <string name="maxvol_edit">修改</string>
+    <string name="maxvol_label">%1$d / %2$d   ·   %3$.1f dB</string>
     <string name="maxvol_range">请输入 1 到 %1$d 的整数</string>
-    <string name="maxvol_active">当前生效的上限为 %1$d</string>
+    <string name="maxvol_active">当前 %1$d</string>
     <string name="maxvol_failed">设置失败：%1$s</string>
 
     <string name="charge_custom">自定义恢复电量</string>
     <string name="charge_stop">充电上限 %1$d%%</string>
-    <string name="charge_resume">降至 %1$d%% 时恢复充电</string>
-    <string name="charge_unlimited">由系统正常充电，不限制电量</string>
-    <string name="charge_unsupported">充电保护需要更新内核和控制脚本。</string>
-    <string name="charge_mismatch">实际充电限制与设置不一致，请重新应用。</string>
+    <string name="charge_resume">%1$d%% 恢复充电</string>
+    <string name="charge_unlimited">不限制充电</string>
+    <string name="charge_unsupported">需更新内核或脚本</string>
+    <string name="charge_mismatch">请重新应用</string>
     <string name="charge_failed">设置充电保护失败 · %1$s</string>
     <string name="charging">正在充电</string>
     <string name="discharging">电池供电</string>
     <string name="full">已充满</string>
     <string name="not_charging">未充电</string>
-    <string name="charge_paused">已按上限暂停充电</string>
-
-
+    <string name="charge_paused">暂停充电</string>
 
     <string name="btn_dac">USB DAC</string>
     <string name="btn_bt">蓝牙 DAC</string>
     <string name="btn_mtp">普通模式</string>
-    <string name="btn_pair">重新开放配对</string>
-    <string name="switching">正在切换至 %1$s…</string>
+    <string name="btn_pair">配对新设备</string>
+    <string name="switching">切换中…</string>
     <string name="switch_error">切换失败</string>
     <string name="bt_missing">未安装蓝牙接收器，请先运行 receiver/run.sh install。</string>
     <string name="update_script">请同步更新 usb-dac.sh 控制脚本。</string>
     <string name="radio_prompt">接收模式将暂时关闭系统蓝牙，断开已连接的耳机。退出后会重新开启系统蓝牙。</string>
     <string name="pair_prompt">重新开放配对将断开当前音源，是否继续？</string>
     <string name="state_play">播放中</string>
-    <string name="state_receive">正在接收音频</string>
+    <string name="state_receive">接收中</string>
+    <string name="bt_dual">已连接 2/2 · 暂停后自动切换音源</string>
     <string name="bt_peer">蓝牙音源</string>
     <string name="state_idle">已连接</string>
     <string name="state_wait">等待连接</string>
     <string name="state_paused">已暂停</string>
-    <string name="state_normal">本地播放</string>
+    <string name="state_normal">DAC 已关闭</string>
     <string name="state_error">不可用</string>
-    <string name="bt_hint">手机连接「ZX505 BT DAC」。接收时请关闭系统蓝牙。</string>
-    <string name="pair_open">新设备可配对 · ZX505 BT DAC</string>
+    <string name="pair_open">配对已开放，最长 2 分钟</string>
     <string name="pair_closed">仅已配对设备可连接</string>
     <string name="usb_host">USB 主机</string>
-    <string name="usb_empty">等待 USB 主机</string>
-    <string name="bt_empty">等待手机连接</string>
+    <string name="usb_empty">ZX500 USB-DAC</string>
+    <string name="bt_empty">ZX505 BT DAC</string>
     <string name="normal_device">Walkman 播放器</string>
-    <string name="normal_hint">USB 和蓝牙接收已停止。可使用本机播放器或在系统 USB 设置中选择文件传输。</string>
+    <string name="normal_hint">本地音乐与 USB 文件传输</string>
     <string name="metric_codec">编码</string>
     <string name="metric_rate">采样率</string>
     <string name="metric_bps">实际码率</string>
-    <string name="usb_details">24 位双声道  ·  %1$s  ·  漂移校正</string>
-    <string name="usb_hint">电脑选择 ZX500 USB-DAC 作为输出。未识别时，请重新插拔 USB 线。</string>
-    <string name="usb_settings">USB DAC 设置</string>
-    <string name="boot_usb">开机进入 USB DAC</string>
-    <string name="boot_normal">开机进入普通模式</string>
+    <string name="usb_details">24 位双声道   ·   %1$s</string>
+    <string name="global_settings">全局设置</string>
+    <string name="battery_only">仅用电池供电</string>
+    <string name="battery_resume_title">恢复充电电量</string>
+    <string name="battery_resume_value">仅用电池供电，降至 %1$d%% 恢复 USB 供电</string>
+    <string name="battery_hint">电量降到此值时恢复 USB 供电，充电仍遵循充电保护设置。</string>
+    <string name="battery_return_now">已达到设定电量，确认后立即恢复 USB 供电。充电保护仍生效。</string>
+    <string name="battery_resume_failed">无法保存恢复电量，请检查内核和控制脚本。</string>
+    <string name="battery_connect">请先连接 USB</string>
+    <string name="battery_missing">需更新内核或脚本</string>
+    <string name="battery_low">电量未高于恢复点，使用 USB 供电</string>
+    <string name="battery_failed">切换失败，请检查 USB 连接和电池状态。</string>
     <string name="charge_title">充电保护</string>
-    <string name="charge_summary">充至 %1$d%% 暂停，降至 %2$d%% 恢复</string>
-    <string name="charge_off">100% · 不限制充电</string>
-    <string name="maxvol_hint">下次进入 USB DAC 模式时生效。</string>
-    <string name="maxvol_applied">上限已设为 %1$d，下次进入 USB DAC 生效</string>
-    <string name="info_bitrate">按最近收到的音频数据计算，断流后隐藏码率。</string>
+    <string name="maxvol_hint">所有模式立即生效。调高后，USB 主机可能需要重新连接才能使用更高音量。</string>
+    <string name="maxvol_applied">音量上限已设为 %1$d</string>
 </resources>

@@ -25,7 +25,7 @@ case "${1:-auto}" in
     done
     "${adb_cmd[@]}" shell "rmdir $temp"
     echo "安装完成，未启用自启动" ;;
-  auto|ldac|aac|aptx|sbc|status|stop)
+  auto|ldac|aac|aptx|sbc|pair|status|stop)
     root "sh $dir/device.sh ${1:-auto}" ;;
-  *) echo "Usage: $0 [install|auto|ldac|aac|aptx|sbc|status|stop]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [install|auto|ldac|aac|aptx|sbc|pair|status|stop]" >&2; exit 2 ;;
 esac

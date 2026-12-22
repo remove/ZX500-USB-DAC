@@ -35,6 +35,7 @@ fi
   mkdir -p /data/adb/service.d
   cp /data/local/tmp/usb-dac-service.sh /data/adb/service.d/usb-dac-service.sh
   chmod 0755 /data/adb/service.d/usb-dac-service.sh
+  sh /data/local/tmp/usb-dac.sh restore || echo "Check global settings after kernel update" >&2
   touch /data/adb/usbdac.autostart
 '"
 "${ADB[@]}" install -r "$APK_PATH"

@@ -119,7 +119,7 @@ public final class Receiver extends HwBinder {
                 byte[] p = audio.take();
                 if (p.length == 4) {
                     hz = ((p[1]&255)<<16) | ((p[2]&255)<<8) | (p[3]&255);
-                    if (track != null) { track.release(); track = null; }
+                    if (track != null) { track.pause(); track.flush(); track.release(); track = null; }
                     continue;
                 }
                 if (p.length == 0) {
@@ -186,8 +186,11 @@ public final class Receiver extends HwBinder {
         long start = SystemClock.elapsedRealtime();
         launch(() -> {
             File stop = new File(dir,"stop");
+            File pair = new File(dir,"pair");
             while (!shutdown) {
                 SystemClock.sleep(500);
+                if (ready && pair.delete() && !input.offer(new byte[]{13,0,0}))
+                    System.err.println("Pairing request queue full");
                 if (stop.exists() || (!ready && SystemClock.elapsedRealtime()-start > 15000)) break;
             }
             shutdown = true;
@@ -209,9 +212,9 @@ public final class Receiver extends HwBinder {
             if (type >= 1 && type <= 3 && len <= 1699) call(type+1,packet);
             else if (type == 8) ready = true;
             else if (type >= 9 && type <= 12) continue;
-            else if ((type==5 && len==4) || (type==7 && len==0)) {
+            else if ((type==5 && len==5) || (type==7 && len==0)) {
                 audio.clear();
-                audio.add(packet);
+                audio.add(type==5 ? Arrays.copyOf(packet,4) : packet);
             } else if (type==6 && len>0 && (len&7)==0) {
                 if (!audio.offer(packet) && ++dropped%100 == 1)
                     System.err.println("Audio queue overflows: "+dropped);

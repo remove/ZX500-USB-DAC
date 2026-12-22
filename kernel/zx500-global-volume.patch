@@ -1,0 +1,118 @@
+diff --git a/sound/soc/codecs/cxd3778gf/cxd3778gf_control.c b/sound/soc/codecs/cxd3778gf/cxd3778gf_control.c
+--- a/sound/soc/codecs/cxd3778gf/cxd3778gf_control.c
++++ b/sound/soc/codecs/cxd3778gf/cxd3778gf_control.c
+@@ -1827,11 +1827,57 @@
+ /*    0 - 30      */
+ /******************/
+ 
++/* All wired playback paths share the Sony master volume and global_mutex. */
++static int zx_volume_limit = 100;
++
++static void zx_apply_volume_locked(int value)
++{
++	unsigned int phv_ctrl0 = 0;
++
++	cxd3778gf_register_read(CXD3778GF_PHV_CTRL0, &phv_ctrl0);
++	/* Temporal mask time change as countermeasure for pop noise */
++	cxd3778gf_register_modify(CXD3778GF_PHV_CTRL0, 0x01, 0x03);
++
++	cxd3778gf_set_master_volume(&present,value);
++	present.master_volume=value;
++
++	usleep_range(4000, 4400);
++	cxd3778gf_register_modify(CXD3778GF_PHV_CTRL0, phv_ctrl0 & 0x03, 0x03);
++}
++
++static int zx_limit_set(const char *val, const struct kernel_param *kp)
++{
++	int limit;
++
++	if (kstrtoint(val, 10, &limit) || limit < 1 || limit > MASTER_VOLUME_MAX)
++		return -EINVAL;
++	if (!READ_ONCE(initialized) || !global_mutex)
++		return -ENODEV;
++
++	mutex_lock(global_mutex);
++	if (!initialized) {
++		mutex_unlock(global_mutex);
++		return -EBUSY;
++	}
++
++	zx_volume_limit = limit;
++	/* A higher ceiling never raises playback volume, even on resume. */
++	if (back_up.master_volume > limit)
++		back_up.master_volume = limit;
++	if (core_active && present.master_volume > limit)
++		zx_apply_volume_locked(limit);
++	mutex_unlock(global_mutex);
++	return 0;
++}
++
++static const struct kernel_param_ops zx_limit_ops = {
++	.set = zx_limit_set,
++	.get = param_get_int,
++};
++module_param_cb(zx_volume_limit, &zx_limit_ops, &zx_volume_limit, 0600);
++
+ int cxd3778gf_put_master_volume(int value)
+ {
+-	int now;
+-	unsigned int phv_ctrl0 = 0;
+-
+ 	print_trace("%s(%d)\n",__FUNCTION__,value);
+ 
+ 	if(value<0 || value>MASTER_VOLUME_MAX){
+@@ -1847,6 +1893,7 @@
+ 		return(-EBUSY);
+ 	}
+ 
++	value = min(value, zx_volume_limit);
+ 	if(!core_active){
+ 		back_up.master_volume=value;
+ 		mutex_unlock(global_mutex);
+@@ -1858,44 +1905,7 @@
+ 		return(0);
+ 	}
+ 
+-#if 0
+-/* No need for PHV_CTRL0's Zero-cross detection and volume control */
+-	/********************/
+-
+-	now=present.master_volume;
+-
+-	while(value!=now){
+-
+-#ifdef ICX_ENABLE_VOL60STP
+-		if(value>now)
+-			now=minimum(now+3,value);
+-		else
+-			now=maximum(now-3,value);
+-#else
+-		if(value>now)
+-			now=minimum(now+1,value);
+-		else
+-			now=maximum(now-1,value);
+-#endif
+-
+-		cxd3778gf_set_master_volume(&present,now);
+-		present.master_volume=now;
+-	}
+-
+-	/* cxd3778gf_set_master_volume(&present,value); */
+-	/* present.master_volume=value; */
+-
+-	/********************/
+-#endif
+-	cxd3778gf_register_read(CXD3778GF_PHV_CTRL0, &phv_ctrl0);
+-	/* Temporal mask time change as countermeasure for pop noise */
+-	cxd3778gf_register_modify(CXD3778GF_PHV_CTRL0, 0x01, 0x03);
+-
+-	cxd3778gf_set_master_volume(&present,value);
+-	present.master_volume=value;
+-
+-	usleep_range(4000, 4400);
+-	cxd3778gf_register_modify(CXD3778GF_PHV_CTRL0, phv_ctrl0 & 0x03, 0x03);
++	zx_apply_volume_locked(value);
+ 
+ 	mutex_unlock(global_mutex);
+ 

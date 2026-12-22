@@ -10,7 +10,16 @@ final class StreamStats {
     private int next, rate, bps;
     private long since, bytes, last, report;
     private boolean pairing;
-    private String name = "", codec = "";
+    private final String[] names = {"",""}, codecs = {"",""};
+    private final int[] rates = new int[2];
+    private int focus;
+
+    private static boolean validSlot(byte b) { return b==0 || b==1; }
+    private void format(int i, byte[] p, int offset) {
+        codecs[i]=CODECS[p[offset]];
+        rates[i]=((p[offset+1]&255)<<16) | ((p[offset+2]&255)<<8) | (p[offset+3]&255);
+        if(i==focus) { rate=rates[i]; reset(); }
+    }
 
     private void reset() {
         next = 0;
@@ -21,20 +30,32 @@ final class StreamStats {
     boolean event(int type, byte[] p, long now) {
         switch (type) {
             case 5:
-                if (p.length != 4 || p[0] < 1 || p[0] >= CODECS.length) return false;
-                codec = CODECS[p[0]];
-                rate = ((p[1]&255)<<16) | ((p[2]&255)<<8) | (p[3]&255);
-                reset();
+                if (p.length!=5 || !validSlot(p[4]) || p[0]<1 || p[0]>=CODECS.length) return false;
+                focus=p[4];
+                format(focus,p,0);
                 return true;
             case 7: reset(); return true;
-            case 8: pairing = true; return true;
-            case 9:
-                name = new String(p, StandardCharsets.UTF_8)
-                        .replaceAll("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]", " ").trim();
-                if (p.length != 0) return true;
-                // A physical disconnect can precede stream release.
-            case 10: codec = ""; rate = 0; reset(); return true;
-            case 11: pairing = false; return true;
+            case 8: pairing = false; return true;
+            case 9: {
+                if (p.length<1 || !validSlot(p[0])) return false;
+                int i=p[0];
+                if (p.length>1) {
+                    String name = new String(p,1,p.length-1,StandardCharsets.UTF_8)
+                            .replaceAll("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]", " ").trim();
+                    if (!name.isEmpty()) names[i]=name;
+                    if (names[focus].isEmpty()) focus=i;
+                } else {
+                    names[i]=codecs[i]="";
+                    rates[i]=0;
+                    if (focus==i) { focus=1-i; rate=rates[focus]; reset(); }
+                }
+                return true;
+            }
+            case 10:
+                if (p.length!=5 || !validSlot(p[0]) || p[1]<0 || p[1]>=CODECS.length) return false;
+                format(p[0],p,1);
+                return true;
+            case 11: pairing = p.length == 1 && p[0] == 1; return true;
             case 12:
                 if (p.length != 2 || rate == 0) return false;
                 if (last == 0 || now-last > 1500) {
@@ -57,7 +78,8 @@ final class StreamStats {
     }
 
     String snapshot() {
-        return "BTNAME="+name+"\nBTCODEC="+codec+"\nBTRATE="+rate+
+        return "BTNAME="+names[focus]+"\nBTOTHER="+names[1-focus]+"\nBTSLOT="+(focus+1)+
+            "\nBTMULTI=1\nBTCODEC="+codecs[focus]+"\nBTRATE="+rate+
             "\nBTBPS="+bps+"\nBTLAST="+last+"\nBTPAIR="+(pairing ? 1 : 0)+"\n";
     }
 }

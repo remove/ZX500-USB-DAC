@@ -3,11 +3,11 @@
 set -eu
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
-trap 'rm -f "$tmp"/device.sh "$tmp"/receiver.jar "$tmp"/zx-sink "$tmp"/flag "$tmp"/bt; rmdir "$tmp"' EXIT
+trap 'rm -f "$tmp"/device.sh "$tmp"/receiver.jar "$tmp"/zx-sink "$tmp"/flag "$tmp"/bt "$tmp"/snapshot "$tmp"/paired; rmdir "$tmp"' EXIT
 BT_DIR=$tmp
 FLAG=$tmp/flag
 touch "$FLAG"
-eval "$(sed -n '/^select_mode(){/,/^}/p' usb-dac.sh)"
+eval "$(sed -n '/^select_mode(){/,/^}/p' usb-dac.sh | sed 's|/dev/.zx-bt-status|"$tmp/snapshot"|g')"
 usb=1
 fail_start=0
 restores=0
@@ -24,7 +24,13 @@ begin_bt(){
 reject(){ if select_mode "$1" 2>/dev/null; then exit 10; fi; }
 reject bt
 dac_running && test -f "$FLAG" || exit 11
-echo 'test "$1" = stop && rm -f "${0%/*}/bt"' > "$tmp/device.sh"
+cat > "$tmp/device.sh" <<'MOCK'
+case "$1" in
+    stop) rm -f "${0%/*}/bt" ;;
+    pair) touch "${0%/*}/paired" ;;
+    *) exit 1 ;;
+esac
+MOCK
 touch "$tmp/receiver.jar" "$tmp/zx-sink"
 fail_start=1
 reject bt
@@ -34,6 +40,11 @@ select_mode bt
 bt_running && test ! -e "$FLAG" && test "$usb" = 0 || exit 13
 select_mode pair
 bt_running && test ! -e "$FLAG" || exit 14
+echo BTMULTI=1 > "$tmp/snapshot"
+fail_start=1
+select_mode pair
+bt_running && test -e "$tmp/paired" && test "$usb" = 0 || exit 18
+fail_start=0
 select_mode normal
 test ! -e "$tmp/bt" && test "$usb" = 0 && test "$restores" = 2 || exit 15
 select_mode usb

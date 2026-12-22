@@ -3,7 +3,7 @@ package com.zx.dac;
 /** The kernel accepts ceilings up to 95%. The last step restores Sony charging. */
 final class ChargeSteps {
     static final int MIN = 50, STEP = 10, LAST = (100 - MIN) / STEP;
-    static final int MIN_RESUME = 40, GAP = 5;
+    static final int MIN_RESUME = 40, DEFAULT_GAP = 5;
 
     static int index(int savedStop) {
         // Older apps and the shell can save intermediate values. Round down
@@ -15,9 +15,13 @@ final class ChargeSteps {
         return MIN + index * STEP;
     }
 
+    static int maxResume(int index) {
+        return percent(index) - 1;
+    }
+
     static int resume(int index, int custom) {
-        int normal = percent(index) - GAP;
-        return custom >= MIN_RESUME ? Math.min(custom, normal) : normal;
+        return custom >= MIN_RESUME ? Math.min(custom, maxResume(index))
+                                    : percent(index) - DEFAULT_GAP;
     }
 
     static String arguments(int index, int custom) {

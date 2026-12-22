@@ -16,12 +16,23 @@ case "$mode" in
     status)
         if running; then
             echo "独立蓝牙接收器运行中"
-            grep -E "^CONFIG " receiver.log | tail -1 || :
+            cat /dev/.zx-bt-status 2>/dev/null || :
+            grep -E "^PLAY " receiver.log | tail -1 || :
             tail -6 receiver.log
         else
             echo "独立蓝牙接收器已停止"
         fi
         exit 0 ;;
+    pair)
+        running || fail "接收器未运行"
+        if grep -q '^BTOTHER=.' /dev/.zx-bt-status; then fail "请先断开一台手机"; fi
+        if grep -q '^BTPAIR=1$' /dev/.zx-bt-status; then exit 0; fi
+        touch pair
+        for i in $(seq 1 15); do
+            if grep -q '^BTPAIR=1$' /dev/.zx-bt-status; then exit 0; fi
+            sleep 0.2
+        done
+        fail "配对窗口未打开，请检查是否已连接两台手机" ;;
     stop)
         if running; then
             touch stop
@@ -49,13 +60,14 @@ if grep -q "^state: RUNNING" /proc/asound/card1/pcm0p/sub0/status; then
     fail "耳机输出正被占用，请先暂停 USB DAC 或本地高解析度播放"
 fi
 [ ! -e stop ] || unlink stop
+[ ! -e pair ] || unlink pair
 nohup env CLASSPATH="$dir/receiver.jar" app_process /system/bin --nice-name=zx-receiver \
     zx.Receiver "$dir" "$mode" </dev/null >receiver.log 2>&1 &
 worker=$!
 for i in $(seq 1 80); do
     kill -0 "$worker" 2>/dev/null || break
     if grep -q "^READY " receiver.log; then
-        echo "ZX505 BT DAC 已启动，新配对窗口 120 秒。请保持系统蓝牙关闭。"
+        echo "ZX505 BT DAC 已启动，仅限已配对设备，最多同时连接两台。请保持系统蓝牙关闭。"
         exit 0
     fi
     sleep 0.3

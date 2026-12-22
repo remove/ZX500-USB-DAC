@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ink">#161616</color>
+    <color name="paper">#F4F4F4</color>
+    <!-- Connected sources use a white badge. Waiting and errors use charcoal. -->
+    <color name="status_streaming">#0B9852</color>
+    <color name="status_connected">#2674D9</color>
+    <color name="status_paused">#B76B00</color>
+    <color name="status_waiting">#FFC763</color>
+    <color name="status_error">#FF8585</color>
+    <style name="DacTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/paper</item>
+        <item name="android:colorPrimary">@color/ink</item>
+        <item name="android:colorAccent">@color/ink</item>
+        <item name="android:colorControlActivated">@color/ink</item>
+        <item name="android:colorControlHighlight">#1F000000</item>
+        <item name="android:textColorHighlight">#33000000</item>
+    </style>
+</resources>

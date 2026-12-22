@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.zx.dac"
-    android:versionCode="6"
-    android:versionName="2.0">
+    android:versionCode="15"
+    android:versionName="2.7.1">
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="28" />
     <application
         android:label="ZX DAC"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar"
+        android:theme="@style/DacTheme"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="true">
         <activity android:name=".MainActivity" android:exported="true">

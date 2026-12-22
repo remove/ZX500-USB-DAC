@@ -6,20 +6,53 @@ compile the production headers directly. Neither needs a PCM device or a
 tinyalsa checkout. Run `docker/zxbuild bridge` separately to build and check
 the Linux I/O integration against the pinned tinyalsa version.
 
-## DAC charge protection
+## Global settings
+
+Run `sh tests/global-settings-test.sh` for volume validation, rollback and
+boot restoration with simulated nodes. On hardware, compare `MAXVOLACTIVE`
+to `MAXVOL` and `CHARGEACTIVE` to `CHARGE` in each mode. With playback
+stopped, lower the ceiling below the current master volume, check
+`tinymix -D 1 9`, then restore the ceiling and verify the volume stays low.
+Switch between all three modes on one cable with battery mode active.
+Check that the switch stays on and that disabling it restores USB input.
+
+## Charge protection
 
 `sh tests/charge-limit-test.sh` compiles the threshold and hysteresis helpers
 from the kernel patch. The controller tests use temporary files for sysfs
-and saved limits, including a missing node, invalid thresholds, MTP, and a
+and saved limits, including a missing node, invalid thresholds, all modes, and a
 failed save. These tests never touch a charger.
 
 For hardware validation, start below the upper threshold on USB power.
 Check `appstatus` and confirm that `ICHG` becomes zero at the upper threshold,
 `online` stays 1, and the UDC stays configured during playback. Verify that
-normal charging returns at the lower threshold, on disable, and after a
-reboot into MTP. Check a cable reconnect, screen-off playback and an
+normal charging returns at the lower threshold and on disable. Confirm
+that protection is restored after a reboot into Normal mode. Check a cable reconnect, screen-off playback and an
 autostart reboot. A zero current **setting** does not measure the battery
 current. Check the USB input with an external meter for sustained playback.
+
+## Battery power
+
+`sh tests/battery-only-test.sh` compiles the input policy and charger worker
+from the kernel patch with a simulated gauge and Type-C state. It exercises
+all return levels from 5% to 99%, gauge errors, faults, role changes,
+unplug and explicit disable. Controller fixtures cover the 10% default,
+persistence, failed saves and an old kernel without the switch.
+
+Tap the battery row to edit the return level and check that editing it
+alone cannot enable battery mode. Tap the separate switch to turn it on.
+Raise the level above the current charge and confirm that USB power
+returns, `BATTERYONLY=0` and `CHARGEACTIVE` is unchanged. Lowering the
+level again must leave battery mode off. Verify that `BATTERYRESUME`
+retains the saved percentage on the next DAC start.
+
+On the player, start a steady USB stream and toggle **Use battery only**.
+Keep it on for over 180 seconds with the app closed. Check that
+`BATTERYONLY=1`, REG00 bit 7 stays set, the negotiated input limit is
+unchanged and `diag_vbus_sink_current` stays at -1. Compare the ALSA capture
+and playback start times and frame counters before and after both toggles.
+Repeat with a cable disconnect and confirm battery mode stays off on
+reconnect. Use a USB power meter to measure residual host current.
 
 ## Drift control
 
@@ -92,3 +125,12 @@ missing files, startup rollback, pairing restart and boot flags. It runs as part
 of `tests/run.sh`. With a JDK, run `sh tests/stream-test.sh` separately to check
 USB capture timing, Bluetooth payload rates, codec changes, pauses, disconnects
 and handling of device names. Neither test connects to a player.
+
+### Two Bluetooth sources
+
+`./receiver/build.sh` also runs `tests/multipoint.c` in the build container.
+It feeds the production callbacks interleaved LDAC/AAC, AAC/AAC and aptX/AAC
+packets. It checks pause and resume, silent frames, short gaps, a stale stream,
+and release of the standby connection. On hardware, connect both phones and
+check that the two names stay visible while the playing badge, codec, rate
+and measured bitrate follow the active phone in both directions.

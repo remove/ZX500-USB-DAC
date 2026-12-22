@@ -113,7 +113,7 @@ diff --git a/drivers/power/supply/bq25898_icx_charger.c b/drivers/power/supply/b
 +static bool dac_valid_limits(unsigned int stop, unsigned int resume)
 +{
 +	return (!stop && !resume) || (stop >= 50 && stop <= 95 &&
-+				     resume >= 40 && resume <= stop - 5);
++				     resume >= 40 && resume < stop);
 +}
 +
 +static ssize_t dac_charge_limits_store(struct device *dev,

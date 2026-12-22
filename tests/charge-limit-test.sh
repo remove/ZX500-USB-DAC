@@ -20,7 +20,14 @@ int main(void)
     assert(!dac_valid_limits(0, 40));
     assert(!dac_valid_limits(49, 40));
     assert(!dac_valid_limits(70, 39));
-    assert(!dac_valid_limits(70, 66));
+    assert(dac_valid_limits(50, 49));
+    assert(dac_valid_limits(70, 66));
+    assert(dac_valid_limits(70, 69));
+    assert(dac_valid_limits(95, 94));
+    assert(!dac_valid_limits(70, 70));
+    assert(!dac_valid_limits(70, 71));
+    assert(dac_should_pause(70, 69, 70, false));
+    assert(!dac_should_pause(70, 69, 69, true));
     assert(!dac_valid_limits(96, 80));
     assert(!dac_should_pause(70, 65, 69, false));
     assert(dac_should_pause(70, 65, 70, false));
@@ -49,21 +56,26 @@ reject 70 65  # missing kernel attribute
 [ ! -e "$CHARGE_FILE" ]
 echo 0:0 > "$CHARGE_NODE"
 reject
-reject 70 68
+reject 70 70
+reject 70 71
 reject 49 42
 reject 96 75
 reject 70 '40;exit'
 reject 70 39
 reject 80 60 extra
 [ "$(cat "$CHARGE_NODE")" = 0:0 ]
+set_charge 70 69
+[ "$(read_charge)" = 70:69 ]
+[ "$(cat "$CHARGE_NODE")" = 70:69 ]
 set_charge 70 65
 [ "$(read_charge)" = 70:65 ]
 [ "$(cat "$CHARGE_NODE")" = 70:65 ]
-mode=MTP
-set_charge 80 70
-[ "$(read_charge)" = 80:70 ]
-[ "$(cat "$CHARGE_NODE")" = 0:0 ]
-mode=DAC
+for mode in MTP BT DAC; do
+  echo 0:0 > "$CHARGE_NODE"
+  set_charge 80 70
+  [ "$(read_charge)" = 80:70 ]
+  [ "$(cat "$CHARGE_NODE")" = 80:70 ]
+done
 apply_charge "$(read_charge)"
 [ "$(cat "$CHARGE_NODE")" = 80:70 ]
 # Fail persistence and check that the runtime configuration is rolled back.

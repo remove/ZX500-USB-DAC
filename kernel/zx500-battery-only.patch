@@ -1,0 +1,253 @@
+diff --git a/drivers/power/supply/bq25898_icx_charger.c b/drivers/power/supply/bq25898_icx_charger.c
+--- a/drivers/power/supply/bq25898_icx_charger.c
++++ b/drivers/power/supply/bq25898_icx_charger.c
+@@ -645,6 +645,9 @@
+ 	struct completion	charger_suspend;
+ 	struct completion	charger_resume;
+ 
++	u8				dac_battery_resume; /* percentage, sysfs */
++	bool				dac_battery_requested; /* sysfs, extcon */
++	bool				dac_battery_only; /* charger thread */
+ 	u8				iinlim_current;	/* TC */
+ 	struct bq25898_state		state;	    /* TC, ST (*1) */
+ 	enum charge_config_index	cc_new;	    /* TC */
+@@ -1188,13 +1191,21 @@
+ }
+ 
+ 
++/* Keep the negotiated IINLIM and Sony's charge policy intact. Use the
++ * same effective value when programming and detecting charger resets.
++ */
++static u8 dac_input_hiz(struct bq25898_device *bq, struct charge_config *conf)
++{
++	return bq->dac_battery_only ? F_EN_HIZ_HIGH_Z : conf->en_hiz;
++}
++
+ static int bq25898_charge_config(struct bq25898_device *bq,
+ 	enum charge_config_index ccindex, bool ichg_down, bool vreg_down)
+ {	int	ret = 0;
+ 	int	result = 0;
+ 
+ 	enum bq25898_fields		field;
+-	u8				val;
++	u8				val, en_hiz;
+ 	struct init_field_val		*init;
+ 	struct charge_config		*cconf;
+ 
+@@ -1223,11 +1234,12 @@
+ 				     || ccindex == CHARGE_CONFIG_USB_APPLE);
+ 
+ 	cconf = &(bq->charge_configs[ccindex]);
++	en_hiz = dac_input_hiz(bq, cconf);
+ 	down(&(bq->sem_dev));
+ 
+-	if (cconf->en_hiz == 0) {
++	if (en_hiz == 0) {
+ 		ret = bq25898_field_write(bq,
+-			F_EN_HIZ, cconf->en_hiz
++			F_EN_HIZ, en_hiz
+ 		);
+ 		result = result ? result : ret;
+ 	}
+@@ -1321,9 +1333,9 @@
+ 		result = result ? result : ret;
+ 	}
+ 
+-	if (cconf->en_hiz != 0) {
++	if (en_hiz != 0) {
+ 		ret = bq25898_field_write(bq,
+-			F_EN_HIZ, cconf->en_hiz
++			F_EN_HIZ, en_hiz
+ 		);
+ 		result = result ? result : ret;
+ 	}
+@@ -1450,7 +1462,7 @@
+ 	}
+ 
+ 	reg_val = ret;
+-	if (reg_val != cconf->en_hiz) {
++	if (reg_val != dac_input_hiz(bq, cconf)) {
+ 		dev_notice(bq->dev,
+ 			"Unexpected reset. EN_HIZ=0x%.2x\n", reg_val);
+ 		result = false;
+@@ -3547,6 +3559,31 @@
+ 	}
+ }
+ 
++/* A request lasts for one peripheral connection. Drop it on a safety
++ * override, including an unreadable gauge. Never re-arm on recovery.
++ */
++static void dac_battery_work(struct bq25898_device *bq)
++{
++	union power_supply_propval val;
++	bool enable = READ_ONCE(bq->dac_battery_requested);
++
++	if (enable && (!bq->state.pg_current || !bq->typec.state_dev ||
++	    bq->typec.state_host || bq->state.vbus_current == REG0B_VBUS_STAT_OTG ||
++	    bq->dead_battery || bq->temp_trip || bq->state.boost_fault_current ||
++	    bq->cc_new >= CHARGE_CONFIG_CHRG_FAULT ||
++	    bq25898_state_fault_current(bq) ||
++	    max1704x_get_property_proxy(POWER_SUPPLY_PROP_CAPACITY, &val) ||
++	    val.intval <= bq->low_battery_capacity || val.intval > 100 ||
++	    val.intval <= READ_ONCE(bq->dac_battery_resume))) {
++		WRITE_ONCE(bq->dac_battery_requested, false);
++		enable = false;
++	}
++	if (enable != bq->dac_battery_only) {
++		WRITE_ONCE(bq->dac_battery_only, enable);
++		bq->cc_force_config = true;
++	}
++}
++
+ #define DIAG_VBUS_TIMEOUT_MS	(180 * 1000)
+ 
+ static void bq25898_diag_vbus_timeout(struct bq25898_device *bq)
+@@ -3656,6 +3693,8 @@
+ 			bq->status_update = false;
+ 		}
+ 
++		if (bq->dac_battery_only)
++			bq25898_timeout_update(bq, 15000);
+ 		bq25898_thread_startup_timeout(bq);
+ 		bq25898_charger_dead_battery_timeout(bq);
+ 		bq25898_soft_warm_timeout(bq);
+@@ -3820,6 +3859,7 @@
+ 		}
+ 
+ 		bq25898_fault_work(bq);
++		dac_battery_work(bq);
+ 
+ 		if (bq->state.pg_current == 0) {
+ 			/* VBUS is not powered. */
+@@ -3991,6 +4031,9 @@
+ {	struct bq25898_device	*bq;
+ 
+ 	bq = container_of(nb, struct bq25898_device, typec.nb_dev);
++	/* A rapid detach/attach may be coalesced before the worker runs. */
++	if (!event)
++		WRITE_ONCE(bq->dac_battery_requested, false);
+ 	DEV_INFO_EVENT(bq->dev, "Callback USB_DEV\n");
+ 	set_bit(CHARGER_EVENT_USB_DEV, &(bq->charger_event));
+ 	bq25898_charger_thread_wake(bq);
+@@ -4362,6 +4405,104 @@
+ 	return NOTIFY_OK;
+ }
+ 
++static int dac_read_hiz(struct bq25898_device *bq)
++{
++	int ret;
++
++	down(&bq->sem_dev);
++	ret = bq25898_field_read(bq, F_EN_HIZ);
++	up(&bq->sem_dev);
++	return ret;
++}
++
++static ssize_t dac_battery_only_show(struct device *dev,
++		struct device_attribute *attr, char *buf)
++{
++	struct bq25898_device *bq = dev_get_drvdata(dev);
++	int active = 0;
++
++	if (READ_ONCE(bq->dac_battery_only)) {
++		active = dac_read_hiz(bq);
++		if (active < 0)
++			return active;
++	}
++	return scnprintf(buf, PAGE_SIZE, "%d\n", active);
++}
++
++/* Caller holds sem_diag. Re-evaluate immediately, even if only the
++ * threshold changed. A threshold write never arms battery-only mode.
++ */
++static void dac_battery_sync(struct bq25898_device *bq)
++{
++	set_bit(CHARGER_EVENT_SYNC_DIAG, &bq->charger_event);
++	bq25898_charger_thread_wake(bq);
++	wait_for_completion(&bq->charger_sync_diag);
++}
++
++static ssize_t dac_battery_resume_show(struct device *dev,
++		struct device_attribute *attr, char *buf)
++{
++	struct bq25898_device *bq = dev_get_drvdata(dev);
++
++	return scnprintf(buf, PAGE_SIZE, "%u\n", READ_ONCE(bq->dac_battery_resume));
++}
++
++static ssize_t dac_battery_resume_store(struct device *dev,
++		struct device_attribute *attr, const char *buf, size_t size)
++{
++	struct bq25898_device *bq = dev_get_drvdata(dev);
++	u8 level;
++
++	if (kstrtou8(buf, 10, &level) || level < 5 || level > 99)
++		return -EINVAL;
++
++	down(&bq->sem_diag);
++	WRITE_ONCE(bq->dac_battery_resume, level);
++	dac_battery_sync(bq);
++	up(&bq->sem_diag);
++	return size;
++}
++static DEVICE_ATTR(dac_battery_resume, 0600, dac_battery_resume_show,
++		   dac_battery_resume_store);
++
++static ssize_t dac_battery_only_store(struct device *dev,
++		struct device_attribute *attr, const char *buf, size_t size)
++{
++	struct bq25898_device *bq = dev_get_drvdata(dev);
++	bool enable = sysfs_streq(buf, "1");
++	int ret = 0;
++
++	if (!enable && !sysfs_streq(buf, "0"))
++		return -EINVAL;
++
++	/* Serialize with the other sysfs requests. SYNC_DIAG is only the
++	 * completion handshake. Nothing writes the diagnostic override.
++	 */
++	down(&bq->sem_diag);
++	if (enable && READ_ONCE(bq->diag_vbus_sink_current) >= 0) {
++		ret = -EBUSY;
++		goto out;
++	}
++	WRITE_ONCE(bq->dac_battery_requested, enable);
++	dac_battery_sync(bq);
++	if (enable != READ_ONCE(bq->dac_battery_only)) {
++		ret = -EBUSY;
++	} else if (dac_read_hiz(bq) != dac_input_hiz(bq,
++				&bq->charge_configs[bq->cc_current])) {
++		ret = -EIO;
++		WRITE_ONCE(bq->dac_battery_requested, false);
++		set_bit(CHARGER_EVENT_WAKE_NOW, &bq->charger_event);
++		bq25898_charger_thread_wake(bq);
++	}
++out:
++	up(&bq->sem_diag);
++	if (ret)
++		return ret;
++	return size;
++}
++static DEVICE_ATTR(dac_battery_only, 0600, dac_battery_only_show,
++		   dac_battery_only_store);
++
+ /* Show diag_vbus_sink_current
+  */
+ static ssize_t bq25898_diag_vbus_sink_current_show(struct device *dev,
+@@ -4718,6 +4859,8 @@
+ 	&dev_attr_diag_temp.attr,
+ 	&dev_attr_soft_warm_temp_low.attr,
+ 	&dev_attr_soft_warm_temp_high.attr,
++	&dev_attr_dac_battery_only.attr,
++	&dev_attr_dac_battery_resume.attr,
+ 	NULL,
+ };
+ 
+@@ -5789,6 +5932,7 @@
+ 	init_completion(&(bq->charger_exit));
+ 	init_completion(&(bq->charger_suspend));
+ 	init_completion(&(bq->charger_resume));
++	bq->dac_battery_resume = 10;
+ 	bq25898_probe_diag(bq);
+ 
+ 	bq->jiffies_temp_poll = bq->jiffies_now =

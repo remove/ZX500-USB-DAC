@@ -1,13 +1,14 @@
-// One active AVDTP stream. PCM is interleaved stereo, at the negotiated rate.
+// One decoder per phone. PCM is interleaved stereo, at the negotiated rate.
 #include "decoder.h"
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 #include <ldacBT.h>
 #include <libavcodec/avcodec.h>
 #include <libavutil/intreadwrite.h>
 
 const char *const codec_names[] = {"off", "LDAC", "AAC", "aptX", "SBC"};
-static struct {
+struct decoder {
     enum codec kind;
     int rate;
     HANDLE_LDAC_BT ldac;
@@ -18,7 +19,16 @@ static struct {
     unsigned used, stamp;
     uint16_t seq;
     int pending;
-} d;
+};
+
+// The BTstack run loop serializes all decoder calls, including PCM callbacks.
+static struct decoder streams[2];
+static struct decoder *current = streams;
+void decoder_select(unsigned slot) {
+    if (slot >= 2) abort();
+    current = &streams[slot];
+}
+#define d (*current)
 
 void decoder_stop(void) {
     if (d.ldac) ldacBT_free_handle(d.ldac);
