@@ -6,6 +6,21 @@ compile the production headers directly. Neither needs a PCM device or a
 tinyalsa checkout. Run `docker/zxbuild bridge` separately to build and check
 the Linux I/O integration against the pinned tinyalsa version.
 
+## USB-C role selection
+
+`sh tests/typec-test.sh` compiles the FUSB303D transition helpers from the
+kernel patch with simulated registers. It checks role restoration, a player
+already acting as host, repeated requests, failed I/O, readback mismatches
+and a failed CC restart. The controller tests use temporary files.
+
+For hardware testing, run `sh /data/local/tmp/usb-dac.sh status` as root.
+Check `dac_sink_only=1 port_role=sink` in USB DAC mode. With a phone acting
+as host, `connect_to=source` describes the **peer**. Check enumeration and
+playback after repeated reconnects in both cable orientations, when entering
+DAC from host mode, and after autostart. Repeat with a computer. Check the
+original port role returns in Normal and Bluetooth modes. Use a bidirectional
+USB power meter to verify current direction.
+
 ## Global settings
 
 Run `sh tests/global-settings-test.sh` for volume validation, rollback and

@@ -1,0 +1,198 @@
+--- a/drivers/extcon/extcon-fusb303d_icx.c
++++ b/drivers/extcon/extcon-fusb303d_icx.c
+@@ -113,6 +113,11 @@
+ struct fusb303d_context {
+ 	struct mutex		mutex_irq_action;
+ 	struct mutex		mutex_chip;
++	/* Protected by mutex_chip. Preserve the complete pre-DAC PORTROLE. */
++	bool			dac_sink_only;
++	bool			dac_switching;
++	bool			dac_cc_paused;
++	u8			dac_saved_role;
+ 	struct mutex		mutex_extcon;
+ 	struct kref		kref;
+ 	uint32_t		context_marker;
+@@ -423,6 +428,8 @@
+ 	msg[1].buf = value;
+ 
+ 	rv = i2c_transfer(ctx->i2c->adapter, msg, 2);
++	if (rv >= 0 && rv != 2)
++		return -EIO;
+ 	if (rv < 0) {
+ 		dev_err(fusb303d_dev(ctx), "%s: Read failed. "
+ 			"addr=0x%.2x, rv=%d\n",
+@@ -453,6 +460,8 @@
+ 	msg.buf = buf;
+ 
+ 	rv = i2c_transfer(ctx->i2c->adapter, &msg, 1);
++	if (rv == 0)
++		return -EIO;
+ 	if (rv < 0) {
+ 		dev_err(fusb303d_dev(ctx), "%s: Write failed. "
+ 			"addr=0x%.2x, value=0x%.2x, rv=%d\n",
+@@ -881,7 +890,8 @@
+ {	int	ret;
+ 
+ 	mutex_lock(&(ctx->mutex_chip));
+-	ret = fusb303d_port_role_write_unlocked(ctx, role);
++	ret = ctx->dac_sink_only ? -EBUSY :
++		fusb303d_port_role_write_unlocked(ctx, role);
+ 	mutex_unlock(&(ctx->mutex_chip));
+ 	return	ret;
+ }
+@@ -950,7 +960,8 @@
+ {	int	ret;
+ 
+ 	mutex_lock(&(ctx->mutex_chip));
+-	ret = fusb303d_disabled_state_write_unlocked(ctx, state);
++	ret = ctx->dac_switching ? -EBUSY :
++		fusb303d_disabled_state_write_unlocked(ctx, state);
+ 	mutex_unlock(&(ctx->mutex_chip));
+ 	return ret;
+ }
+@@ -2344,8 +2355,133 @@
+ 	fusb303d_disabled_time_source_show,
+ 	fusb303d_disabled_time_source_store
+ 	);
++
++/* USB-DAC requires fixed Rd. Try.SNK can still win the source role.
++ * Like Sony's sink path, clear AUDIOACC and ORIENTDEB while fixed.
++ * Hold mutex_chip except while allowing the detach IRQ to turn off VBUS.
++ */
++static int dac_write_role(struct fusb303d_context *ctx, u8 role)
++{
++	u8 check;
++	int ret;
++
++	ret = fusb303d_reg_write_unlocked(ctx, FUSB303D_REG_PORTROLE, role);
++	if (ret)
++		return ret;
++	ret = fusb303d_reg_read_unlocked(ctx, FUSB303D_REG_PORTROLE, &check);
++	if (ret)
++		return ret;
++	return check == role ? 0 : -EIO;
++}
++
++static int dac_resume_cc(struct fusb303d_context *ctx)
++{
++	int ret;
+ 
++	if (!ctx->dac_cc_paused)
++		return 0;
++	ret = fusb303d_disabled_state_write_unlocked(ctx, false);
++	if (!ret)
++		ctx->dac_cc_paused = false;
++	return ret;
++}
++
++static int dac_restore_role(struct fusb303d_context *ctx)
++{
++	int ret, resume;
++
++	ret = dac_write_role(ctx, ctx->dac_saved_role);
++	resume = dac_resume_cc(ctx);
++	/* Keep the snapshot so a later off can retry a failed restore. */
++	if (!ret && !resume)
++		ctx->dac_sink_only = false;
++	return ret ? ret : resume;
++}
++
++static int dac_set_sink(struct fusb303d_context *ctx, bool enable)
++{
++	u8 role, type, sink;
++	bool disabled;
++	int ret;
++
++	if (ctx->dac_switching)
++		return -EBUSY;
++	if (!enable)
++		return ctx->dac_sink_only ? dac_restore_role(ctx) : 0;
++
++	ret = fusb303d_reg_read_unlocked(ctx, FUSB303D_REG_PORTROLE, &role);
++	if (ret)
++		return ret;
++	sink = (role & ~(FUSB303D_TRYDRPSNKSRC_MASK |
++			 FUSB303D_AUDIOACC | FUSB303D_ORIENTDEB)) | FUSB303D_SNK;
++	if (ctx->dac_sink_only && role == sink)
++		return dac_resume_cc(ctx);
++	ret = fusb303d_reg_read_unlocked(ctx, FUSB303D_REG_TYPE, &type);
++	if (ret)
++		return ret;
++	ret = fusb303d_disabled_state_read_unlocked(ctx, &disabled);
++	if (ret || disabled)
++		return ret ? ret : -EBUSY;
++
++	if (!ctx->dac_sink_only)
++		ctx->dac_saved_role = role;
++	ctx->dac_sink_only = true;
++	if (type & (FUSB303D_SOURCE | FUSB303D_DEBUGSRC)) {
++		/* Already hosting a phone. Reuse Sony's sink disconnect time. */
++		ctx->dac_cc_paused = true;
++		ret = fusb303d_disabled_state_write_unlocked(ctx, true);
++		if (ret)
++			goto rollback;
++		ctx->dac_switching = true;
++		mutex_unlock(&ctx->mutex_chip);
++		msleep(690); /* ZX505 disabled_time_sink, in ms */
++		mutex_lock(&ctx->mutex_chip);
++		ctx->dac_switching = false;
++	}
++	ret = dac_write_role(ctx, sink);
++	if (!ret)
++		ret = dac_resume_cc(ctx);
++	if (!ret)
++		return 0;
++rollback:
++	dac_restore_role(ctx);
++	return ret;
++}
++
++static ssize_t dac_sink_only_show(struct device *dev,
++	struct device_attribute *attr, char *buf)
++{
++	struct fusb303d_context *ctx = dev_get_drvdata(dev);
++	bool enabled;
++
++	mutex_lock(&ctx->mutex_chip);
++	enabled = ctx->dac_sink_only;
++	mutex_unlock(&ctx->mutex_chip);
++	return sprintf(buf, "%d\n", enabled);
++}
++
++static ssize_t dac_sink_only_store(struct device *dev,
++	struct device_attribute *attr, const char *buf, size_t count)
++{
++	struct fusb303d_context *ctx = dev_get_drvdata(dev);
++	bool enable;
++	int ret;
++
++	ret = kstrtobool(buf, &enable);
++	if (ret)
++		return ret;
++	mutex_lock(&ctx->mutex_chip);
++	ret = dac_set_sink(ctx, enable);
++	mutex_unlock(&ctx->mutex_chip);
++	if (ret)
++		return ret;
++	return count;
++}
++
++static DEVICE_ATTR(dac_sink_only, 0600, dac_sink_only_show, dac_sink_only_store);
++
+ static struct attribute *fusb303d_attributes[] = {
++	&dev_attr_dac_sink_only.attr,
+ 	&dev_attr_disabled_state.attr,
+ 	&dev_attr_port_role.attr,
+ 	&dev_attr_source_current.attr,
+@@ -2371,6 +2507,11 @@
+ 	int	disabled_time;
+ 
+ 	mutex_lock(&(ctx->mutex_chip));
++	/* Reject HAL role requests before they can pulse the CC lines. */
++	if (ctx->dac_sink_only) {
++		mutex_unlock(&ctx->mutex_chip);
++		return -EBUSY;
++	}
+ 	switch (dev_role) {
+ 	case TYPEC_ICX_PORT_ROLE_DRP:
+ 	default:

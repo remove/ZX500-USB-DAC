@@ -39,7 +39,7 @@ if grep -qF 'resume >= 40 && resume <= stop - 5);' "$CHARGER"; then
 fi
 
 # Existing build volumes may already have just the audio patch.
-for PATCH in "$ROOT/zx500-usb-dac.patch" "$ROOT/zx500-charge-limit.patch" "$ROOT/zx500-battery-only.patch" "$ROOT/zx500-global-volume.patch"; do
+for PATCH in "$ROOT/zx500-usb-dac.patch" "$ROOT/zx500-charge-limit.patch" "$ROOT/zx500-battery-only.patch" "$ROOT/zx500-global-volume.patch" "$ROOT/zx500-typec.patch"; do
   if ! git_apply --reverse --check "$PATCH" 2>/dev/null; then
     git_apply --check "$PATCH"
     git_apply "$PATCH"
@@ -50,6 +50,7 @@ done
 # content: c_volume is a configfs attribute only this patch adds, and its absence
 # is exactly what a silently skipped patch looks like.
 if ! grep -q c_volume "$KERNEL_SRC/drivers/usb/gadget/function/f_uac2.c" ||
+   ! grep -q 'DEVICE_ATTR(dac_sink_only,' "$KERNEL_SRC/drivers/extcon/extcon-fusb303d_icx.c" ||
    ! grep -q 'module_param_cb(zx_volume_limit,' "$KERNEL_SRC/sound/soc/codecs/cxd3778gf/cxd3778gf_control.c" ||
    ! grep -q 'DEVICE_ATTR(dac_charge_limits,' "$CHARGER" ||
    ! grep -qF 'resume >= 40 && resume < stop);' "$CHARGER" ||

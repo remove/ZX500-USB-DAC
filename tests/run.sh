@@ -2,6 +2,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 sh tests/headphone-route-test.sh
+sh tests/typec-test.sh
 sh tests/charge-limit-test.sh
 sh tests/battery-only-test.sh
 sh tests/global-settings-test.sh

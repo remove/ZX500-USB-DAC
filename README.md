@@ -150,6 +150,14 @@ Tap the **Volume ceiling** row, enter a whole number from 1 to 120, check the dB
 
 The default ceiling is **100** on Sony's 0–120 scale (−10 dB). Each step is 0.5 dB and 120 is full scale. The [Sony codec driver](kernel/zx500-global-volume.patch) enforces the limit on wired output in USB DAC, Bluetooth DAC and Normal mode. Lowering the ceiling caps playback immediately. Raising it leaves the current volume unchanged. Restart USB DAC to extend the range advertised to the host after raising the ceiling.
 
+### Connecting a phone over USB
+
+Select **USB DAC** on the player, then connect a phone that supports USB host mode and USB audio with a data-capable USB-C cable. The phone acts as the host and the ZX505 as the audio device. Some phones require OTG to be enabled. If the phone shows **USB controlled by**, select **This device** on the phone.
+
+This requires both the [kernel patch](kernel/zx500-typec.patch) and the [controller](usb-dac.sh). While USB DAC is active, the ZX505 stays in sink mode across reconnects so it cannot supply power to the phone. If the player is already hosting when USB DAC starts, the driver briefly disconnects to renegotiate. Android controls the role until autostart runs. Normal and Bluetooth modes restore the previous port configuration. Older kernels retain their existing dual-role behavior.
+
+The phone may still supply power to the player. To reduce that load, see **Use battery only** below. The role changes have been tested in simulation. Repeated connections and playback with a phone still need hardware testing.
+
 ### Using the player’s battery with a phone
 
 With USB power connected, enable **Use battery only** under **Global settings** in any mode. USB audio stays connected in USB DAC mode. Turn the switch off to restore USB power with the saved charge limits.
