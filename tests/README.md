@@ -84,3 +84,11 @@ classes=$(mktemp -d)
 javac -d "$classes" app/src/com/zx/dac/ChargeSteps.java tests/ChargeStepsTest.java
 java -ea -cp "$classes" com.zx.dac.ChargeStepsTest
 ```
+
+## Mode switching and live audio readings
+
+`sh tests/mode-test.sh` exercises the controller with simulated workers, including
+missing files, startup rollback, pairing restart and boot flags. It runs as part
+of `tests/run.sh`. With a JDK, run `sh tests/stream-test.sh` separately to check
+USB capture timing, Bluetooth payload rates, codec changes, pauses, disconnects
+and handling of device names. Neither test connects to a player.

@@ -6,6 +6,7 @@ Use a **Sony NW-ZX505** as a USB DAC for macOS or Windows 11. Select **ZX500 USB
 
 | Feature | What to expect |
 |---|---|
+| Optional Bluetooth receiver | ZX DAC 2.0 supports LDAC, AAC, classic aptX and SBC negotiated by the phone. |
 | USB audio | One USB Audio Class 2 (UAC2) output, stereo 24-bit PCM |
 | Sample rates | 44.1, 48, 88.2, 96, 176.4, 192, 352.8 and 384 kHz |
 | Volume | Host volume and mute control the Sony hardware. Set a ceiling in the ZX DAC app. |
@@ -103,7 +104,7 @@ Open **KernelSU** on the player and grant root access to **shell**.
 
 ### 5. Deploy the app and startup service
 
-**Upgrading from 1.1** requires a one-time reinstall if the signing certificate differs. ZX DAC 1.4 uses a new signing key. Uninstall the older ZX DAC (`com.zx.dac`) before deploying, then grant root again. Uninstalling clears private app data and preserves the volume ceiling and charge settings in `/data/adb/`.
+**Upgrading from 1.1** requires a one-time reinstall if the signing certificate differs. ZX DAC 2.0 uses a new signing key. Uninstall the older ZX DAC (`com.zx.dac`) before deploying, then grant root again. Uninstalling clears private app data and preserves the volume ceiling and charge settings in `/data/adb/`.
 
 ```bash
 ./deploy.sh
@@ -119,7 +120,21 @@ Open **ZX DAC** and grant it root access in KernelSU. Select **ZX500 USB-DAC** o
 
 - **macOS** — Select the output in Sound settings. Choose the sample rate in Audio MIDI Setup.
 - **Windows 11** — Select the output and format in Sound settings.
-- **On the Walkman** — Use **ZX DAC** to check the host settings, change the volume ceiling or select ordinary USB file transfer (MTP) for the next boot.
+- **On the Walkman** — Pause playback and lower the volume, then tap a mode in **ZX DAC**. Switching takes effect without a reboot.
+
+### ZX DAC 2.0 modes
+
+| Mode | Operation |
+|---|---|
+| USB DAC | Select **ZX500 USB-DAC** on the computer. The app shows host connection, PCM, sample rate and measured bitrate. USB starts on boot and saved charge limits apply. |
+| BT DAC | Connect to **ZX505 BT DAC** from the phone. Pairing opens for two minutes. Reopening it disconnects the current source. The app shows the phone name or Bluetooth address, codec, sample rate and measured bitrate. |
+| Normal | Stop both receivers and return to local playback and system charging. Choose file transfer in Android USB settings if needed. |
+
+BT DAC takes control of the radio. The app asks before turning off system Bluetooth and restores it on exit. Both BT DAC and Normal select Normal for the next boot. Pairings are retained.
+
+**Bluetooth setup** requires a [local receiver build](receiver/README.zh-CN.md). Run `./receiver/build.sh` before `./deploy.sh`. With the updated app and controller installed, run `./receiver/run.sh install` in Normal mode after building. The APK excludes the receiver. Deployment preserves any installed receiver when no local build exists.
+
+The app refreshes about once per second. Bluetooth bitrate uses roughly two seconds of received encoded payload, excluding RTP headers and including AAC LATM framing. USB uses captured frames and their ALSA timestamps at 48 bits per stereo frame. Silent PCM still counts. The USB audio interface does not supply the computer name.
 
 The player automatically reopens both audio devices after a rate change or stream failure. You can switch formats without reconnecting the cable. Android notification sounds cannot retune the DAC clock during USB playback. The production bridge writes no periodic logs to flash.
 
@@ -135,13 +150,13 @@ The default ceiling is **100** on Sony's 0–120 scale (−10 dB). Each step is 
 
 ### DAC charge protection (experimental)
 
-In **DAC charge protection**, drag the slider or tap **50%, 60%, 70%, 80%, 90% or 100%**, then tap **OK**. The default 100% setting uses normal system charging. Other steps resume five percentage points below the ceiling by default, for example 70% to pause and 65% to resume. Select **Customize resume level** to lower the resume point to as little as 40%. The controller saves both in `/data/adb/usbdac.charge`. They apply in DAC mode. Stopping DAC or rebooting into MTP restores the system policy. Selecting MTP for the next boot leaves protection on for the current DAC session.
+In **DAC charge protection**, drag the slider or tap **50%, 60%, 70%, 80%, 90% or 100%**, then tap **OK**. The default 100% setting uses normal system charging. Other steps resume five percentage points below the ceiling by default, for example 70% to pause and 65% to resume. Select **Customize resume level** to lower the resume point to as little as 40%. The controller saves both in `/data/adb/usbdac.charge`. They apply in DAC mode. Stopping DAC or rebooting into MTP restores the system policy. The legacy mtp shell command leaves protection on until reboot.
 
 While awake with input power and protection enabled, the charger thread checks the gauge on events and about every 15 seconds. At the ceiling it sets BQ25898 `ICHG=0`, preserving USB input and Sony thermal controls. It does not force discharge above the limit. The battery can still supplement a weak USB supply. A gauge read failure returns control to Sony.
 
 On the NW-ZX505 (4.04.00 CHN) at 100% battery, disabling and re-enabling protection during a 384 kHz silent stream changed `ICHG` from 0 to 960 mA and back to 0. The USB input limit stayed at 1.5 A. Capture and playback continued without restarting. Natural crossings of both thresholds and long-term battery current remain unverified.
 
-The bundled [ZX DAC 1.4](ZX-DAC.apk) includes the charge controls. They require the updated [control script](usb-dac.sh) and a kernel built with the [charge patch](kernel/zx500-charge-limit.patch). Older kernels lack this feature.
+The bundled [ZX DAC 2.0](ZX-DAC.apk) includes the charge controls. They require the updated [control script](usb-dac.sh) and a kernel built with the [charge patch](kernel/zx500-charge-limit.patch). Older kernels lack this feature.
 
 In `appstatus`, `CHARGE` is the saved stop:resume pair and `CHARGEACTIVE` is the kernel setting. `0:0` means disabled. Refresh to see the latest battery status. `ICHG` is the programmed charge current in µA, not a measurement of battery current.
 
@@ -152,6 +167,9 @@ Run these in a shell on the player, for example after `adb shell`.
 ```sh
 su -c 'sh /data/local/tmp/usb-dac.sh status'
 su -c 'sh /data/local/tmp/usb-dac.sh appstatus'
+su -c 'sh /data/local/tmp/usb-dac.sh select usb'
+su -c 'sh /data/local/tmp/usb-dac.sh select bt'
+su -c 'sh /data/local/tmp/usb-dac.sh select normal'
 su -c 'sh /data/local/tmp/usb-dac.sh dac'         # enter DAC mode, and at every boot
 su -c 'sh /data/local/tmp/usb-dac.sh mtp'         # ordinary USB from the next boot
 su -c 'sh /data/local/tmp/usb-dac.sh off'         # stop now

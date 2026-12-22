@@ -13,6 +13,11 @@ for file in bridge/uac2bridge usb-dac.sh usb-dac-service.sh; do
 done
 
 "${ADB[@]}" wait-for-device
+if [[ -f "${ZX_BT_BUILD:-$DIR/receiver/.build}/receiver.sha256" ]]; then
+  "$DIR/receiver/run.sh" install
+else
+  echo "No local Bluetooth build. Keeping the existing receiver, if installed."
+fi
 "${ADB[@]}" push "$DIR/bridge/uac2bridge" /data/local/tmp/uac2bridge
 "${ADB[@]}" push "$DIR/usb-dac.sh" /data/local/tmp/usb-dac.sh
 "${ADB[@]}" push "$DIR/usb-dac-service.sh" /data/local/tmp/usb-dac-service.sh

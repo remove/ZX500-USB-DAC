@@ -1,10 +1,10 @@
 # ZX500 USB-DAC release payload checksums
 # Verify from the repository root with: shasum -a 256 -c SHA256SUMS
-8ca0abd93c3cdd02c8f39927cd3208b290b50dba8e7d74769145e395bad2aa0d  ZX-DAC.apk
+0a130488e12ee930ad8a5be5f4c9a174088ff5543ee9e66ec765db2c8920276c  ZX-DAC.apk
 faaab6e0a68052149906315de77dd71b7b3405d30fb0508a3eff92dcc1640147  blank_vbmeta.img
 a1077af466116dffc6b6f210329bb23ad683ffeada3b5b9c1a1b634533f3d35d  bridge/uac2bridge
 8b3d58d99bcf2b4acb3cf15297069ceab93bf757bbc7b543af5463b4f57afa9e  bridge/uac2bridge-diag
-6d576639c4b4a93c3f2a83f636037ecdba4885867c2ecf3c9a9e0e74b976e3fa  usb-dac.sh
+a67db7ac70b16fae700cd725829b4c5ca17023d0505bfdc3b311779364028c8c  usb-dac.sh
 8b1e2eecfdba8e72af67adf8041d9425f508edcf2804ecb6912c2cfe20448857  usb-dac-service.sh
 6551fe81fe827d49a2851cc197e6ace39265703a6cee64c0e7e430f3962c0518  kernel/zx500-usb-dac.patch
 84a8876a9b168222b521b87d004e478045bf235cf155496a0a268fcbb8e61ecd  kernel/zx500-charge-limit.patch

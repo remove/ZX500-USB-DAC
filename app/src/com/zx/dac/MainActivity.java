@@ -3,7 +3,6 @@ package com.zx.dac;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
-import android.content.DialogInterface;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -32,19 +31,18 @@ import java.io.InputStreamReader;
 import java.util.HashMap;
 import java.util.Map;
 
-/* The gadget is output-only with native eight-rate switching. The host selects
- * sample rate, volume and mute; the app brings the DAC up and reports its state. */
+/* The controller reports live device state. Never infer mode from the last tap. */
 public class MainActivity extends Activity {
 
     static final String SH = "sh /data/local/tmp/usb-dac.sh ";
 
     final Handler ui = new Handler(Looper.getMainLooper());
     final MainActivity self = this;
-    TextView status, chargeLabel;
+    TextView chargeLabel;
     Button chargeBtn;
     boolean chargeSupported;
     int chargeStop, chargeResume;
-    Button dacBtn, mtpBtn, refreshBtn;
+    Button refreshBtn;
     String mode = "?";
     /* Highest Sony hardware index the host slider may reach. Applied by
      * usb-dac.sh the next time DAC mode starts, not to the running stream. */
@@ -54,76 +52,184 @@ public class MainActivity extends Activity {
 
     int dp(int v){ return (int)(v * getResources().getDisplayMetrics().density); }
 
+    private static final int INK = 0xff152824, MUTED = 0xff536964, GREEN = 0xff006954;
+    private final StreamReadings readings = new StreamReadings();
+    private final Button[] tabs = new Button[3];
+    private final String[] modes = {"DAC","BT","MTP"};
+    private final int[] titles = {R.string.btn_dac,R.string.btn_bt,R.string.btn_mtp};
+    private final int[] icons = {R.drawable.ic_usb,R.drawable.ic_bluetooth,R.drawable.ic_normal};
+    private TextView state, device, codec, sample, bitrate, details, hint, boot;
+    private Button pairBtn;
+    private LinearLayout settings;
+    private boolean radio, installed, visible, busy, peerConnected;
+    private int generation;
+    private volatile Process watcher;
+
+    GradientDrawable rounded(int color, int radius){
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(color);
+        bg.setCornerRadius(dp(radius));
+        return bg;
+    }
+    TextView text(int size, int color, boolean bold){
+        TextView t = new TextView(this);
+        t.setTextSize(size);
+        t.setTextColor(color);
+        if (bold) t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        return t;
+    }
+    LinearLayout vertical(){
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        return l;
+    }
+    LinearLayout row(){
+        LinearLayout l = new LinearLayout(this);
+        l.setGravity(Gravity.CENTER_VERTICAL);
+        return l;
+    }
+    LinearLayout.LayoutParams flex(){
+        return new LinearLayout.LayoutParams(0,LayoutParams.WRAP_CONTENT,1f);
+    }
+    Button action(int title){
+        Button b = new Button(this);
+        b.setAllCaps(false);
+        b.setText(title);
+        b.setTextSize(13);
+        b.setTextColor(GREEN);
+        b.setMinWidth(0); b.setMinimumWidth(0);
+        b.setMinHeight(dp(42)); b.setMinimumHeight(dp(42));
+        b.setPadding(dp(12),0,dp(12),0);
+        b.setStateListAnimator(null);
+        b.setBackground(rounded(0xffe4f2ec,10));
+        return b;
+    }
+    TextView metric(LinearLayout parent, int title, float weight){
+        LinearLayout l = vertical();
+        TextView h = text(12,0xffadcbc2,false);
+        h.setText(title);
+        l.addView(h);
+        TextView v = text(16,Color.WHITE,true);
+        v.setText("—"); v.setSingleLine();
+        v.setAutoSizeTextTypeUniformWithConfiguration(10,16,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        l.addView(v,new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,dp(28)));
+        parent.addView(l,new LinearLayout.LayoutParams(0,LayoutParams.WRAP_CONTENT,weight));
+        return v;
+    }
+    void rule(LinearLayout parent, int color, int top){
+        View v = new View(this);
+        v.setBackgroundColor(color);
+        LinearLayout.LayoutParams params = lp(dp(top));
+        params.height = Math.max(1,dp(1));
+        parent.addView(v,params);
+    }
+
     @Override protected void onCreate(Bundle b){
         super.onCreate(b);
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(20), dp(28), dp(20), dp(24));
-        root.setBackgroundColor(Color.WHITE);
+        int paper=0xfff2f6f4;
+        getWindow().setStatusBarColor(paper);
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+        LinearLayout root = vertical();
+        root.setPadding(dp(16),dp(12),dp(16),dp(18));
+        LinearLayout head = row();
+        TextView title = text(25,INK,true);
+        title.setText("ZX DAC");
+        head.addView(title,flex());
+        refreshBtn = action(R.string.btn_refresh);
+        refreshBtn.setBackground(rounded(paper,8));
+        refreshBtn.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_refresh,0,0,0);
+        refreshBtn.setCompoundDrawablePadding(dp(5));
+        refreshBtn.setOnClickListener(v -> refresh());
+        head.addView(refreshBtn);
+        root.addView(head);
+        LinearLayout bar = row();
+        bar.setPadding(dp(4),dp(4),dp(4),dp(4));
+        bar.setBackground(rounded(0xffe2ebe6,16));
+        for (int i=0;i<3;i++){
+            final int target=i;
+            Button tab=action(titles[i]);
+            tab.setPadding(0,dp(8),0,dp(8));
+            tab.setCompoundDrawablePadding(dp(3));
+            tab.setOnClickListener(v -> select(target,false));
+            tabs[i]=tab;
+            bar.addView(tab,flex());
+        }
+        root.addView(bar,lp(dp(12)));
+        paintTabs();
 
-        TextView title = new TextView(this);
-        title.setText("ZX500 USB-DAC");
-        title.setTextSize(24); title.setTextColor(Color.parseColor("#111111"));
-        root.addView(title);
-
-        TextView sub = new TextView(this);
-        sub.setText(R.string.subtitle);
-        sub.setTextSize(13); sub.setTextColor(Color.parseColor("#888888"));
-        sub.setPadding(0,0,0,dp(16));
-        root.addView(sub);
-
-        status = new TextView(this);
-        status.setTextSize(15); status.setTextColor(Color.parseColor("#222222"));
-        status.setPadding(dp(16),dp(16),dp(16),dp(16));
-        status.setBackgroundColor(Color.parseColor("#F2F3F5"));
-        status.setText(R.string.status_reading);
-        root.addView(status, lp(dp(12)));
-
-        root.addView(label(getString(R.string.section_usb_mode)));
-        LinearLayout modeRow = new LinearLayout(this);
-        modeRow.setOrientation(LinearLayout.HORIZONTAL);
-        dacBtn = new Button(this); dacBtn.setText(R.string.btn_dac);
-        mtpBtn = new Button(this); mtpBtn.setText(R.string.btn_mtp);
-        modeRow.addView(dacBtn, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
-        modeRow.addView(mtpBtn, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
-        root.addView(modeRow, lp(dp(8)));
-
-        LinearLayout volumeRow = new LinearLayout(this);
-        volumeRow.setGravity(Gravity.CENTER_VERTICAL);
-        maxVolLabel = new TextView(this);
-        maxVolLabel.setTextSize(14);
-        maxVolLabel.setTextColor(Color.parseColor("#222222"));
-        volumeRow.addView(maxVolLabel, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
-        maxVolBtn = new Button(this);
-        maxVolBtn.setText(R.string.maxvol_edit);
+        LinearLayout panel=vertical();
+        panel.setBackground(rounded(0xff102e2b,18));
+        panel.setPadding(dp(17),dp(16),dp(17),dp(16));
+        state=text(13,0xff88e6bf,true);
+        state.setText(R.string.status_reading);
+        panel.addView(state);
+        device=text(22,Color.WHITE,true);
+        device.setMaxLines(2);
+        device.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        device.setText("—");
+        panel.addView(device,lp(dp(4)));
+        rule(panel,0xff33534c,14);
+        LinearLayout values=row();
+        codec=metric(values,R.string.metric_codec,0.82f);
+        sample=metric(values,R.string.metric_rate,1.05f);
+        bitrate=metric(values,R.string.metric_bps,1.1f);
+        panel.addView(values,lp(dp(13)));
+        details=text(12,0xffc4dcd4,false);
+        panel.addView(details,lp(dp(9)));
+        root.addView(panel,lp(dp(14)));
+        hint=text(13,MUTED,false);
+        hint.setLineSpacing(dp(2),1f);
+        root.addView(hint,lp(dp(10)));
+        pairBtn=action(R.string.btn_pair);
+        pairBtn.setVisibility(View.GONE);
+        pairBtn.setOnClickListener(v -> select(1,true));
+        root.addView(pairBtn,lp(dp(10)));
+        settings=vertical();
+        settings.setPadding(dp(14),dp(12),dp(14),dp(12));
+        settings.setBackground(rounded(Color.WHITE,16));
+        TextView caption=text(14,INK,true);
+        caption.setText(R.string.usb_settings);
+        settings.addView(caption);
+        LinearLayout volumeRow=row();
+        maxVolLabel=text(14,INK,false);
+        maxVolLabel.setPadding(0,0,dp(5),0);
+        volumeRow.addView(maxVolLabel,flex());
+        maxVolBtn=action(R.string.maxvol_edit);
         maxVolBtn.setOnClickListener(v -> editMaxVol());
         volumeRow.addView(maxVolBtn);
-        root.addView(volumeRow, lp(dp(14)));
-
-        chargeLabel = label("");
-        root.addView(chargeLabel);
-        chargeBtn = new Button(this);
-        chargeBtn.setText(R.string.charge_title);
+        settings.addView(volumeRow,lp(dp(8)));
+        rule(settings,0xffe6eeea,10);
+        LinearLayout chargeRow=row();
+        chargeLabel=text(13,MUTED,false);
+        chargeLabel.setPadding(0,0,dp(4),0);
+        chargeRow.addView(chargeLabel,flex());
+        chargeBtn=action(R.string.charge_title);
         chargeBtn.setOnClickListener(v -> editCharge());
-        root.addView(chargeBtn, lp(dp(4)));
+        chargeRow.addView(chargeBtn);
+        settings.addView(chargeRow,lp(dp(10)));
+        root.addView(settings,lp(dp(14)));
+        boot=text(12,MUTED,false);
+        boot.setGravity(Gravity.CENTER);
+        root.addView(boot,lp(dp(12)));
+        ScrollView scroll=new ScrollView(this);
+        scroll.setBackgroundColor(paper);
+        scroll.addView(root);
+        setContentView(scroll);
+        setControlsEnabled(false);
+    }
 
-        refreshBtn = new Button(this); refreshBtn.setText(R.string.btn_refresh);
-        root.addView(refreshBtn, lp(dp(16)));
-
-        TextView note = new TextView(this);
-        note.setText(R.string.note);
-        note.setTextSize(12); note.setTextColor(Color.parseColor("#999999"));
-        note.setPadding(0,dp(20),0,0);
-        root.addView(note);
-
-        ScrollView sv = new ScrollView(this); sv.setBackgroundColor(Color.WHITE); sv.addView(root);
-        setContentView(sv);
-
-        dacBtn.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ switchToDac(); }});
-        mtpBtn.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ switchToMtp(); }});
-        refreshBtn.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ refresh(); }});
-
-        refresh();
+    void paintTabs(){
+        for(int i=0;i<3;i++){
+            boolean selected=modes[i].equals(mode);
+            Button tab=tabs[i];
+            int color=selected ? Color.WHITE : MUTED;
+            tab.setSelected(selected);
+            tab.setTextColor(color);
+            tab.setBackground(rounded(selected ? GREEN : Color.TRANSPARENT,12));
+            android.graphics.drawable.Drawable icon=getDrawable(icons[i]).mutate();
+            icon.setTint(color);
+            tab.setCompoundDrawablesWithIntrinsicBounds(null,icon,null,null);
+        }
     }
 
     LinearLayout.LayoutParams lp(int topMargin){
@@ -161,9 +267,8 @@ public class MainActivity extends Activity {
     void toast(final String s){ ui.post(new Runnable(){ public void run(){ Toast.makeText(self, s, Toast.LENGTH_LONG).show(); }}); }
 
     void setControlsEnabled(boolean on){
-        boolean dac = "DAC".equals(mode);
-        dacBtn.setEnabled(on && !dac);
-        mtpBtn.setEnabled(on && dac);
+        for(int i=0;i<tabs.length;i++) tabs[i].setEnabled(on && !modes[i].equals(mode));
+        pairBtn.setEnabled(on);
         refreshBtn.setEnabled(on);
         maxVolBtn.setEnabled(on);
         chargeBtn.setEnabled(on && chargeSupported);
@@ -225,7 +330,7 @@ public class MainActivity extends Activity {
     }
 
     void applyMaxVol(int idx){
-        setControlsEnabled(false);
+        beginAction();
         bg(() -> {
             SuResult result = runSu(SH + "maxvol " + idx);
             toast(result.ok ? getString(R.string.maxvol_applied, idx)
@@ -354,7 +459,7 @@ public class MainActivity extends Activity {
             .setPositiveButton(android.R.string.ok, (d, which) -> {
                 int lower = custom.isChecked() ? resume.getProgress() + ChargeSteps.MIN_RESUME : 0;
                 String args = ChargeSteps.arguments(stop.getProgress(), lower);
-                setControlsEnabled(false);
+                beginAction();
                 bg(() -> {
                     SuResult result = runSu(SH + "chargelimit " + args);
                     if (!result.ok) toast(getString(R.string.charge_failed, result.problem()));
@@ -363,55 +468,166 @@ public class MainActivity extends Activity {
             }).show();
     }
 
-    void refresh(){
+    @Override protected void onResume(){
+        super.onResume();
+        visible=true;
+        if(!busy) refresh();
+    }
+    @Override protected void onPause(){
+        visible=false;
+        stopWatch();
+        super.onPause();
+    }
+    void stopWatch(){
+        generation++;
+        Process p=watcher;
+        watcher=null;
+        if(p!=null) p.destroy();
+        readings.reset();
+    }
+    void beginAction(){
+        busy=true;
+        stopWatch();
         setControlsEnabled(false);
-        status.setText(R.string.status_reading);
-        bg(new Runnable(){ public void run(){
-            final SuResult res = runSu(SH + "appstatus");
-            final Map<String,String> m = parse(res.out);
-            ui.post(new Runnable(){ public void run(){
-                if(!res.ok){
-                    chargeLabel.setText("");
-                    status.setText(getString(R.string.status_no_root, res.problem()));
-                    setControlsEnabled(false);
-                    refreshBtn.setEnabled(true);
-                    return;
+    }
+    void refresh(){
+        busy=false;
+        stopWatch();
+        if(!visible) return;
+        final int token=generation;
+        setControlsEnabled(false);
+        state.setText(R.string.status_reading);
+        bg(() -> {
+            StringBuilder response=new StringBuilder();
+            Process proc=null;
+            try {
+                proc=new ProcessBuilder("su","-c",SH+"watch").redirectErrorStream(true).start();
+                final Process started=proc;
+                ui.post(() -> {
+                    if(token!=generation) started.destroy();
+                    else watcher=started;
+                });
+                try(BufferedReader reader=new BufferedReader(new InputStreamReader(proc.getInputStream()))){
+                    String line;
+                    while((line=reader.readLine())!=null){
+                        if("END_STATUS".equals(line)){
+                            Map<String,String> fields=parse(response.toString());
+                            response.setLength(0);
+                            ui.post(() -> {if(token==generation) render(fields);});
+                        } else if(response.length()<4096) response.append(line).append('\n');
+                    }
                 }
-                mode = get(m,"MODE","?");
-                int bits = pInt(get(m,"BITS","24"));
-                int host = pInt(get(m,"HOSTRATE","0"));
-                boolean dac = "DAC".equals(mode);
-                boolean fine = "fine".equals(get(m,"DRIFT","fine"));
+            } catch(Exception ex){ response.append(ex.getMessage()); }
+            finally { if(proc!=null) proc.destroy(); }
+            final String message=response.toString().trim();
+            ui.post(() -> {
+                if(token!=generation) return;
+                mode="?"; paintTabs();
+                setControlsEnabled(false);
+                refreshBtn.setEnabled(true);
+                state.setText(R.string.state_error);
+                clearMetrics();
+                device.setText("—");
+                pairBtn.setVisibility(View.GONE);
+                hint.setText(message.contains("usage:") ? getString(R.string.update_script)
+                        : getString(R.string.status_no_root,message));
+            });
+        });
+    }
+    void clearMetrics(){
+        codec.setText("—"); sample.setText("—"); bitrate.setText("—");
+        details.setText(""); boot.setText("");
+    }
 
-                StringBuilder s = new StringBuilder();
-                s.append(getString(R.string.row_mode, getString(dac ? R.string.mode_dac : R.string.mode_mtp)));
-                if (dac) {
-                    s.append(getString(R.string.row_rate, host > 0
-                            ? getString(R.string.rate_from_host, fmtRate(host))
-                            : getString(R.string.rate_idle)));
-                    s.append(getString(R.string.row_bits, bits));
-                    s.append(getString(R.string.row_drift, getString(fine ? R.string.drift_on : R.string.drift_off)));
-                    s.append(getString(R.string.row_volume, fmtVolume(get(m,"VOLUME",""), get(m,"MUTE",""))));
-                } else {
-                    s.append(getString(R.string.hint_not_dac));
-                }
-                s.append(getString(R.string.row_autostart,
-                        getString("1".equals(get(m,"AUTOSTART","0")) ? R.string.yes : R.string.no)));
-                status.setText(s.toString());
+    void render(Map<String,String> m){
+        String current=get(m,"MODE","?");
+        if(!current.equals(mode)){
+            mode=current;
+            paintTabs();
+            readings.reset();
+        }
+        installed="1".equals(m.get("BTREADY"));
+        radio="1".equals(m.get("RADIO"));
+        boolean dac="DAC".equals(mode), bt="BT".equals(mode);
+        peerConnected=false;
+        boolean connected=false, playing=false;
+        int hz=0, bps=0;
+        String format="—";
+        if(dac){
+            connected="configured".equals(m.get("USBSTATE"));
+            device.setText(connected ? R.string.usb_host : R.string.usb_empty);
+            if(connected){
+                format="PCM";
+                hz=pInt(get(m,"HOSTRATE","0"));
+                bps=readings.usb(hz,get(m,"USBFRAMES",""),get(m,"USBTIME",""));
+                playing=bps>0;
+            }else readings.reset();
+            details.setText(getString(R.string.usb_details,fmtVolume(get(m,"VOLUME",""),get(m,"MUTE",""))));
+            hint.setText(R.string.usb_hint);
+        }else if(bt){
+            String name=get(m,"BTNAME","");
+            format=get(m,"BTCODEC","—");
+            hz=pInt(get(m,"BTRATE","0"));
+            peerConnected=connected=!name.isEmpty() || hz>0;
+            device.setText(!name.isEmpty() ? name : getString(connected ? R.string.bt_peer : R.string.bt_empty));
+            long last=0;
+            try {last=Long.parseLong(get(m,"BTLAST","0"));} catch(NumberFormatException ignored){}
+            playing=StreamReadings.fresh(last,android.os.SystemClock.elapsedRealtime());
+            bps=playing ? pInt(get(m,"BTBPS","0")) : 0;
+            details.setText("1".equals(m.get("BTPAIR")) ? R.string.pair_open : R.string.pair_closed);
+            hint.setText(R.string.bt_hint);
+        }else{
+            device.setText(R.string.normal_device);
+            details.setText(R.string.btn_mtp);
+            hint.setText(R.string.normal_hint);
+        }
+        state.setText("●  "+getString(!dac && !bt ? R.string.state_normal :
+                playing ? (dac ? R.string.state_receive : R.string.state_play) : !connected ? R.string.state_wait :
+                bt && hz>0 ? R.string.state_paused : R.string.state_idle));
+        codec.setText(format);
+        sample.setText(hz>0 ? fmtRate(hz) : "—");
+        bitrate.setText(StreamReadings.bitrate(bps));
+        pairBtn.setVisibility(bt && !"1".equals(m.get("BTPAIR")) ? View.VISIBLE : View.GONE);
+        boot.setText(getString("1".equals(m.get("AUTOSTART")) ? R.string.boot_usb : R.string.boot_normal)
+                + (dac || bt ? "\n"+getString(R.string.info_bitrate) : ""));
+        int lim=pInt(get(m,"MAXVOLLIMIT","120"));
+        if(lim>=1 && lim<=120) maxVolLimit=lim;
+        maxVol=Math.max(1,Math.min(maxVolLimit,pInt(get(m,"MAXVOL","100"))));
+        int active=pInt(get(m,"MAXVOLACTIVE","0"));
+        String ceiling=volumeCeiling(maxVol);
+        if(dac && active>0 && active!=maxVol) ceiling+="\n"+getString(R.string.maxvol_active,active);
+        maxVolLabel.setText(ceiling);
+        showCharge(m);
+        setControlsEnabled(true);
+    }
 
-                int lim = pInt(get(m,"MAXVOLLIMIT","120"));
-                if (lim >= 1 && lim <= 120) maxVolLimit = lim;
-                maxVol = Math.max(1, Math.min(maxVolLimit, pInt(get(m,"MAXVOL","100"))));
-                int active = pInt(get(m,"MAXVOLACTIVE","0"));
-                String ceiling = volumeCeiling(maxVol);
-                if (dac && active > 0 && active != maxVol)
-                    ceiling += "\n" + getString(R.string.maxvol_active, active);
-                maxVolLabel.setText(ceiling);
-                showCharge(m);
-
-                setControlsEnabled(true);
-            }});
-        }});
+    void select(int target, boolean pair){
+        if(busy) return;
+        if(target==1 && !installed){
+            toast(getString(R.string.bt_missing));
+            return;
+        }
+        Runnable apply=() -> {
+            beginAction();
+            state.setText(getString(R.string.switching,getString(titles[target])));
+            clearMetrics();
+            String arg=pair ? "pair" : new String[]{"usb","bt","normal"}[target];
+            bg(() -> {
+                SuResult result=runSu(SH+"select "+arg);
+                ui.post(() -> {
+                    refresh();
+                    if(!result.ok && visible && !isFinishing())
+                        new AlertDialog.Builder(this).setTitle(R.string.switch_error)
+                            .setMessage(result.problem()).setPositiveButton(android.R.string.ok,null).show();
+                });
+            });
+        };
+        if(target==1 && (radio || pair && peerConnected)){
+            new AlertDialog.Builder(this).setTitle(titles[target])
+                .setMessage(pair ? R.string.pair_prompt : R.string.radio_prompt)
+                .setNegativeButton(android.R.string.cancel,null)
+                .setPositiveButton(android.R.string.ok,(d,w)->apply.run()).show();
+        }else apply.run();
     }
 
     /* Show the host rate as kHz (e.g. 44100 -> "44.1 kHz", 384000 -> "384 kHz"). */
@@ -427,27 +643,6 @@ public class MainActivity extends Activity {
         try { db = Integer.parseInt(volQ8.trim()) / 256.0; } catch (Exception e){ return getString(R.string.value_none); }
         String s = String.format("%.1f dB", db);
         return "1".equals(mute.trim()) ? getString(R.string.volume_muted, s) : s;
-    }
-
-    void switchToDac(){
-        setControlsEnabled(false);
-        bg(new Runnable(){ public void run(){
-            SuResult r = runSu(SH + "dac");   // no args: brings the gadget up once, macOS drives rate/volume
-            if(r.ok) toast(getString(R.string.dac_entered));
-            else     toast(getString(R.string.dac_failed, r.problem()));
-            ui.post(new Runnable(){ public void run(){ refresh(); }});
-        }});
-    }
-
-    void switchToMtp(){
-        new AlertDialog.Builder(this)
-            .setTitle(R.string.mtp_title)
-            .setMessage(R.string.mtp_message)
-            .setPositiveButton(R.string.mtp_restart_now, new DialogInterface.OnClickListener(){ public void onClick(DialogInterface d,int w){
-                bg(new Runnable(){ public void run(){ SuResult r = runSu(SH + "mtp"); if(!r.ok){ toast(getString(R.string.mtp_failed, r.problem())); return; } runSu("svc power reboot || reboot"); }}); }})
-            .setNegativeButton(R.string.mtp_restart_later, new DialogInterface.OnClickListener(){ public void onClick(DialogInterface d,int w){
-                bg(new Runnable(){ public void run(){ SuResult r = runSu(SH + "mtp"); toast(r.ok ? getString(R.string.mtp_set) : getString(R.string.mtp_failed, r.problem())); ui.post(new Runnable(){ public void run(){ refresh(); }}); }}); }})
-            .show();
     }
 
     Map<String,String> parse(String s){

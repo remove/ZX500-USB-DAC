@@ -17,3 +17,6 @@ app/out/
 bridge/.build/
 kernel/out/
 __pycache__/
+
+# Locally built standalone Bluetooth receiver and its dependencies.
+receiver/.build/

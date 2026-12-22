@@ -3,7 +3,8 @@
 #   usb-dac.sh on                  bring up the DAC now
 #   usb-dac.sh dac                 enable autostart + bring up the DAC now
 #   usb-dac.sh mtp                 clear DAC autostart (reboot to restore MTP/adb)
-#   usb-dac.sh off                 tear down now (reboot still needed to restore USB)
+#   usb-dac.sh off                 tear down USB audio now
+#   usb-dac.sh select usb|bt|normal   mutually exclusive, immediate mode switch
 #   usb-dac.sh chargelimit off | <stop> <resume>
 #   usb-dac.sh status | appstatus
 G=/config/usb_gadget/g1
@@ -50,6 +51,9 @@ kill_bridges(){
   for KP in $(pidof uac2bridge 2>/dev/null); do stop_bridge_pid "$KP"; done
 }
 FLAG=/data/adb/usbdac.autostart
+BT_DIR=/data/adb/zx505-bt
+BT_RESTORE=/dev/.zx-bt-restore
+bt_running(){ pidof zx-receiver >/dev/null || pidof zx-sink >/dev/null; }
 # Why the last start failed. A failed start is rare, and when it happens the USB
 # link is usually gone with it -- no adb, and the boot service discards output --
 # so one small write here is what makes the failure diagnosable at all. Success
@@ -258,6 +262,7 @@ dac_path(){
 }
 
 on(){
+  if bt_running; then echo "Stop Bluetooth DAC first" >&2; return 1; fi
   # The clock starts at 48k on bind; authoritative host SET_CUR events then drive
   # all native rate changes. The release format is always stereo 24-bit PCM.
   RATE=48000
@@ -371,6 +376,7 @@ on(){
 }
 
 off(){
+  if ! bridge_pid >/dev/null && [ ! -d "$G/functions/uac2.0" ]; then return 0; fi
   # Keep the consumer alive unless/until the host endpoint is confirmed gone.
   # If unbind fails, returning with the existing bridge is safer than a bound
   # UAC function whose capture ring has nobody reading it.
@@ -381,26 +387,106 @@ off(){
   kill_bridges
   apply_charge 0:0 || echo "WARNING: cannot restore charging" >&2
   clear_links; rmdir "$G/functions/uac2.0" 2>/dev/null
-  # Restore Android's own USB choice rather than forcing adb on: with debugging
-  # disabled that used to leave an adb interface with no daemon behind it.
-  setprop sys.usb.config none; sleep 1; setprop sys.usb.config "$(default_usb_config)"
-  echo "USB-DAC OFF: UDC confirmed unbound (reboot to fully restore USB)"
+  write_attr_checked "$G/strings/0x409/product" WALKMAN || return 1
+  write_attr_checked "$G/strings/0x409/serialnumber" "$(getprop ro.serialno)" || return 1
+  # Hand control back to Android without automatically granting MTP access.
+  # The i.MX HAL may skip a request for an already selected charging function.
+  svc usb setFunctions >/dev/null 2>&1
+  sleep 1
+  if [ -z "$(cat "$G/UDC")" ] && [ "$(settings get global adb_enabled)" = 1 ] &&
+     [ -e /dev/usb-ffs/adb/ep1 ] && [ ! -e "$G/configs/b.1/f1" ]; then
+    echo adb > "$G/configs/b.1/strings/0x409/configuration"
+    ln -s "$G/functions/ffs.adb" "$G/configs/b.1/f1" || return 1
+    echo "$UDC" > "$G/UDC" || return 1
+  fi
+  echo "USB-DAC OFF"
   return 0
 }
 
+restore_radio(){
+  [ -f "$BT_RESTORE" ] || return 0
+  svc bluetooth enable && rm -f "$BT_RESTORE"
+}
+begin_bt(){
+  if [ "$(settings get global bluetooth_on)" = 1 ]; then
+    touch "$BT_RESTORE" && svc bluetooth disable || return 1
+    for i in $(seq 1 40); do
+      if ! pidof com.android.bluetooth >/dev/null && [ "$(cat /sys/class/rfkill/rfkill0/state)" = 0 ]; then break; fi
+      sleep 0.25
+    done
+  fi
+  sh "$BT_DIR/device.sh" auto
+}
+select_mode(){
+  case "$1" in
+    usb|normal) ;;
+    bt|pair)
+      for file in device.sh receiver.jar zx-sink; do
+        [ -r "$BT_DIR/$file" ] || { echo "Missing Bluetooth receiver: $file" >&2; return 1; }
+      done ;;
+    *) return 2 ;;
+  esac
+  if bt_running; then
+    if [ "$1" = bt ] && ! dac_running; then
+      rm -f "$FLAG"
+      return $?
+    fi
+    sh "$BT_DIR/device.sh" stop || return 1
+  fi
+  if [ "$1" = usb ]; then
+    restore_radio || return 1
+    dac_running || on || return 1
+    [ -f "$FLAG" ] || touch "$FLAG"
+    return $?
+  fi
+  WAS_USB=0
+  if dac_running; then WAS_USB=1; fi
+  off || return 1
+  if [ "$1" = normal ]; then
+    rm -f "$FLAG" && restore_radio
+    return $?
+  fi
+  if begin_bt; then
+    rm -f "$FLAG"
+    return $?
+  fi
+  # Never bind the USB endpoint while the Bluetooth worker still owns audio.
+  if ! bt_running; then
+    restore_radio
+    if [ "$WAS_USB" = 1 ]; then on; fi
+  fi
+  return 1
+}
+
 appstatus(){
-  if dac_running; then MODE=DAC; else MODE=MTP; fi
+  if bt_running; then MODE=BT; elif dac_running; then MODE=DAC; else MODE=MTP; fi
+  echo "CONTROL=2"
+  if [ "$MODE" = BT ]; then
+    cat /dev/.zx-bt-status 2>/dev/null
+  elif [ "$MODE" = DAC ]; then
+    echo "USBSTATE=$(cat /sys/class/udc/$UDC/state 2>/dev/null)"
+    # Take the hardware pointer and its timestamp from the same ALSA snapshot.
+    awk '/^hw_ptr/{print "USBFRAMES=" $3} /^tstamp/{print "USBTIME=" $3}' \
+      /proc/asound/card2/pcm0c/sub0/status 2>/dev/null
+  fi
+  if [ -f "$BT_DIR/receiver.jar" ] && [ -x "$BT_DIR/zx-sink" ] && [ -f "$BT_DIR/device.sh" ]; then
+    echo "BTREADY=1"
+  fi
+  echo "RADIO=$(settings get global bluetooth_on 2>/dev/null)"
   charge_status
   R=$(cat "$G/functions/uac2.0/c_srate" 2>/dev/null)
   if [ -z "$R" ] || [ "$MODE" = MTP ]; then R=48000; fi
   [ -f "$FLAG" ] && AS=1 || AS=0
-  HR=$(cat /proc/asound/card2/pcm0c/sub0/hw_params 2>/dev/null | awk '/^rate/{print $2}')
+  HR=
   # Host-selected Feature Unit volume/mute, read-only, only in DAC mode.
   # VOLUME is signed Q8.8 dB (the app divides by 256); MUTE is 0/1.
   VOL=; MUTEV=
   if [ "$MODE" = DAC ]; then
-    VOL=$(tinymix -D 2 2>/dev/null | awk '/Capture Host Volume/{print $NF}')
-    MUTEV=$(tinymix -D 2 2>/dev/null | awk '/Capture Host Mute/{print $NF}')
+    MIX=$(tinymix -D 2 2>/dev/null)
+    HR=$(echo "$MIX" | awk '/Capture Current Rate/{print $NF}')
+    VOL=$(echo "$MIX" | awk '/Capture Host Volume/{print $NF}')
+    MUTEV=$(echo "$MIX" | awk '/Capture Host Mute/{print $NF}')
+    [ -n "$HR" ] || HR=$(awk '/^rate/{print $2}' /proc/asound/card2/pcm0c/sub0/hw_params 2>/dev/null)
   fi
   echo "MODE=$MODE"; echo "RATE=${R:-48000}"; echo "BITS=24"; echo "AUTOSTART=$AS"; echo "HOSTRATE=${HR:-0}"
   # MAXVOL is what is configured; MAXVOLACTIVE is what the running gadget was
@@ -417,6 +503,12 @@ appstatus(){
 }
 
 case "${1:-status}" in
+  select|on|dac|mtp|off)
+    exec 0<>/dev/.zx-mode-lock
+    flock -n 0 || { echo "Mode change in progress" >&2; exit 1; } ;;
+esac
+case "${1:-status}" in
+  select) select_mode "$2" || exit 1 ;;
   # on() writes no log or regular runtime file. When Android debugging is enabled,
   # it may initialize persist.adb.tcp.port once; there are no periodic flash writes.
   on)   on || exit 1;;
@@ -441,8 +533,9 @@ case "${1:-status}" in
     echo "MAXVOL=$NV (applies when DAC mode next starts)";;
   chargelimit) shift; set_charge "$@" || exit 1;;
   appstatus) appstatus;;
+  watch) while :; do appstatus; echo END_STATUS || exit 0; sleep 1; done;;
   status)
     echo "bridge=$(bridge_pid) drift=fine"; echo "config=$(getprop sys.usb.config)"; echo "UDC=$(cat "$G/UDC" 2>/dev/null)"
     cat /proc/asound/cards 2>/dev/null | grep -E "UAC2|cxd";;
-  *) echo "usage: $0 on|dac|mtp|off|status|appstatus|chargelimit off|chargelimit <stop> <resume>|maxvol <1-$MAXVOL_LIMIT>" >&2; exit 1;;
+  *) echo "usage: $0 select usb|bt|pair|normal | on|dac|mtp|off|status|appstatus|watch|chargelimit off|chargelimit <stop> <resume>|maxvol <1-$MAXVOL_LIMIT>" >&2; exit 1;;
 esac

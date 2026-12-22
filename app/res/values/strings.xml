@@ -3,50 +3,26 @@
      chosen automatically when the player's system language is Chinese. -->
 <resources>
     <string name="app_name">ZX DAC</string>
-    <string name="subtitle">hi-res USB-DAC control</string>
 
-    <string name="section_usb_mode">USB mode</string>
     <string name="section_max_volume">Volume ceiling</string>
-    <string name="btn_dac">DAC mode</string>
-    <string name="btn_mtp">MTP / normal</string>
     <string name="btn_refresh">Refresh</string>
 
     <string name="status_reading">Reading status…</string>
     <string name="status_no_root">Cannot read status.\nGrant this app root in KernelSU.\n\n%1$s</string>
 
-    <string name="row_mode">Mode: %1$s</string>
-    <string name="mode_dac">DAC (USB-DAC)</string>
-    <string name="mode_mtp">MTP / normal</string>
-    <string name="row_rate">\nRate: %1$s</string>
-    <string name="rate_from_host">%1$s (chosen on the computer)</string>
-    <string name="rate_idle">idle (no audio from the computer)</string>
-    <string name="row_bits">\nBit depth: %1$d bit</string>
-    <string name="row_drift">\nDrift correction: %1$s</string>
-    <string name="drift_on">on (fine)</string>
-    <string name="drift_off">off</string>
-    <string name="row_volume">\nVolume: %1$s</string>
-    <string name="hint_not_dac">\n(enters DAC mode at boot, or tap DAC mode below)</string>
-    <string name="row_autostart">\nDAC at boot: %1$s</string>
-    <string name="yes">yes</string>
-    <string name="no">no</string>
     <string name="volume_muted">muted (%1$s)</string>
     <string name="value_none">—</string>
 
     <string name="maxvol_label">Ceiling %1$d / %2$d (%3$.1f dB)</string>
     <string name="maxvol_edit">Edit</string>
     <string name="maxvol_range">Enter a whole number from 1 to %1$d</string>
-    <string name="maxvol_hint">Applies the next time DAC mode starts.</string>
     <string name="maxvol_active">Active ceiling is %1$d</string>
-    <string name="maxvol_applied">Ceiling set to %1$d, effective the next time DAC mode starts</string>
     <string name="maxvol_failed">Could not set it: %1$s</string>
 
-    <string name="charge_title">DAC charge protection</string>
     <string name="charge_custom">Customize resume level</string>
     <string name="charge_stop">Charge limit %1$d%%</string>
     <string name="charge_resume">Resume charging at %1$d%%</string>
     <string name="charge_unlimited">Normal system charging, no limit</string>
-    <string name="charge_summary">DAC · Pause at %1$d%%, resume at %2$d%%</string>
-    <string name="charge_off">DAC · 100% (no charge limit)</string>
     <string name="charge_unsupported">Charge protection requires the updated kernel and control script.</string>
     <string name="charge_mismatch">Charge limits do not match the saved settings. Apply them again.</string>
     <string name="charge_failed">Could not set charge limits · %1$s</string>
@@ -56,15 +32,46 @@
     <string name="not_charging">Not charging</string>
     <string name="charge_paused">Charging paused by limit</string>
 
-    <string name="dac_entered">In DAC mode. Replug the cable if the computer does not notice.</string>
-    <string name="dac_failed">Could not enter DAC mode: %1$s</string>
 
-    <string name="mtp_title">Switch to MTP / normal</string>
-    <string name="mtp_message">Switching back to ordinary USB takes effect after a restart. Restart now?</string>
-    <string name="mtp_restart_now">Restart now</string>
-    <string name="mtp_restart_later">Restart later</string>
-    <string name="mtp_set">Set to MTP, effective after a restart</string>
-    <string name="mtp_failed">Could not set MTP: %1$s</string>
 
-    <string name="note">Notes:\n• Sample rate, volume and mute are all chosen on the computer (macOS Audio MIDI Setup / Windows Sound settings).\n• 44.1 / 48 / 88.2 / 96 / 176.4 / 192 / 352.8 / 384 kHz at 24 bit, switched without replugging.\n• The player\'s volume is driven by the computer; the slider is the ZX500 hardware volume.\n• The ceiling is how loud a full computer volume slider gets. Default 100; Sony\'s scale ends at 120.\n• A changed ceiling applies the next time DAC mode starts.\n• If the computer does not notice DAC mode, unplug and replug the cable once.\n• Switching to MTP needs a restart.\n• On first use, grant this app root in KernelSU.</string>
+    <string name="btn_dac">USB DAC</string>
+    <string name="btn_bt">BT DAC</string>
+    <string name="btn_mtp">Normal</string>
+    <string name="btn_pair">Open pairing again</string>
+    <string name="switching">Switching to %1$s…</string>
+    <string name="switch_error">Could not switch</string>
+    <string name="bt_missing">Install the receiver with receiver/run.sh install first.</string>
+    <string name="update_script">Update usb-dac.sh on the player.</string>
+    <string name="radio_prompt">This disconnects Bluetooth headphones. System Bluetooth will turn back on when you exit the receiver.</string>
+    <string name="pair_prompt">Opening pairing again will disconnect your current source. Continue?</string>
+    <string name="state_play">Playing</string>
+    <string name="state_receive">Receiving audio</string>
+    <string name="bt_peer">Bluetooth source</string>
+    <string name="state_idle">Connected</string>
+    <string name="state_wait">Waiting</string>
+    <string name="state_paused">Paused</string>
+    <string name="state_normal">Local playback</string>
+    <string name="state_error">Unavailable</string>
+    <string name="bt_hint">Connect to ZX505 BT DAC from your phone. Keep system Bluetooth off.</string>
+    <string name="pair_open">Pairing open · ZX505 BT DAC</string>
+    <string name="pair_closed">Paired devices only</string>
+    <string name="usb_host">USB host</string>
+    <string name="usb_empty">Waiting for USB host</string>
+    <string name="bt_empty">Waiting for a phone</string>
+    <string name="normal_device">Walkman</string>
+    <string name="normal_hint">Both receivers are off. Play local music or select file transfer in USB settings.</string>
+    <string name="metric_codec">Codec</string>
+    <string name="metric_rate">Sample rate</string>
+    <string name="metric_bps">Bitrate</string>
+    <string name="usb_details">24-bit stereo  ·  %1$s  ·  Fine drift</string>
+    <string name="usb_hint">Select ZX500 USB-DAC on the computer. Reconnect the cable if needed.</string>
+    <string name="usb_settings">USB DAC settings</string>
+    <string name="boot_usb">USB DAC at startup</string>
+    <string name="boot_normal">Normal mode at startup</string>
+    <string name="charge_title">Charging</string>
+    <string name="charge_summary">Pause at %1$d%%, resume at %2$d%%</string>
+    <string name="charge_off">100% · No limit</string>
+    <string name="maxvol_hint">Applies when USB DAC starts again.</string>
+    <string name="maxvol_applied">Ceiling set to %1$d for the next USB DAC session</string>
+    <string name="info_bitrate">Measured from recent audio data. Hidden when the stream stops.</string>
 </resources>

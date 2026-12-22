@@ -1,50 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 简体中文。默认（英文）见 values/strings.xml，系统语言为中文时自动选用本文件。 -->
 <resources>
-    <string name="subtitle">hi-res USB-DAC 控制</string>
 
-    <string name="section_usb_mode">USB 模式</string>
     <string name="section_max_volume">音量上限</string>
-    <string name="btn_dac">DAC 模式</string>
-    <string name="btn_mtp">MTP / 普通</string>
     <string name="btn_refresh">刷新状态</string>
 
     <string name="status_reading">读取状态中…</string>
     <string name="status_no_root">无法读取状态。\n请在 KernelSU 里给本应用授予 root。\n\n%1$s</string>
 
-    <string name="row_mode">模式: %1$s</string>
-    <string name="mode_dac">DAC (USB-DAC)</string>
-    <string name="mode_mtp">MTP / 普通</string>
-    <string name="row_rate">\n采样率: %1$s</string>
-    <string name="rate_from_host">%1$s（由电脑选择）</string>
-    <string name="rate_idle">待机（电脑无音频流）</string>
-    <string name="row_bits">\n位深: %1$d bit</string>
-    <string name="row_drift">\n漂移校正: %1$s</string>
-    <string name="drift_on">开 (fine)</string>
-    <string name="drift_off">关</string>
-    <string name="row_volume">\n音量: %1$s</string>
-    <string name="hint_not_dac">\n(重启后自动进入 DAC 或点下方 DAC 模式)</string>
-    <string name="row_autostart">\n开机自动 DAC: %1$s</string>
-    <string name="yes">是</string>
-    <string name="no">否</string>
     <string name="volume_muted">静音 (%1$s)</string>
     <string name="value_none">—</string>
 
     <string name="maxvol_label">音量上限 %1$d / %2$d（%3$.1f dB）</string>
     <string name="maxvol_edit">修改</string>
     <string name="maxvol_range">请输入 1 到 %1$d 的整数</string>
-    <string name="maxvol_hint">下次进入 DAC 模式时生效。</string>
     <string name="maxvol_active">当前生效的上限为 %1$d</string>
-    <string name="maxvol_applied">上限已设为 %1$d，下次进入 DAC 模式生效</string>
     <string name="maxvol_failed">设置失败：%1$s</string>
 
-    <string name="charge_title">DAC 充电保护</string>
     <string name="charge_custom">自定义恢复电量</string>
     <string name="charge_stop">充电上限 %1$d%%</string>
     <string name="charge_resume">降至 %1$d%% 时恢复充电</string>
     <string name="charge_unlimited">由系统正常充电，不限制电量</string>
-    <string name="charge_summary">DAC · 充至 %1$d%% 暂停，降至 %2$d%% 恢复</string>
-    <string name="charge_off">DAC · 100%（不限制充电）</string>
     <string name="charge_unsupported">充电保护需要更新内核和控制脚本。</string>
     <string name="charge_mismatch">实际充电限制与设置不一致，请重新应用。</string>
     <string name="charge_failed">设置充电保护失败 · %1$s</string>
@@ -54,15 +30,46 @@
     <string name="not_charging">未充电</string>
     <string name="charge_paused">已按上限暂停充电</string>
 
-    <string name="dac_entered">已进入 DAC 模式，如未识别请拔插 USB</string>
-    <string name="dac_failed">进入 DAC 失败: %1$s</string>
 
-    <string name="mtp_title">切换到 MTP / 普通模式</string>
-    <string name="mtp_message">切换到普通 USB 模式需要重启才能生效。是否现在重启？</string>
-    <string name="mtp_restart_now">现在重启</string>
-    <string name="mtp_restart_later">稍后手动重启</string>
-    <string name="mtp_set">已设置为 MTP，重启后生效</string>
-    <string name="mtp_failed">设置 MTP 失败: %1$s</string>
 
-    <string name="note">说明：\n• 采样率、音量、静音都在电脑系统中选择（macOS Audio MIDI Setup / Windows 声音设置）。\n• 支持 44.1 / 48 / 88.2 / 96 / 176.4 / 192 / 352.8 / 384 kHz，24 bit，切换无需拔插。\n• 本机音量已交给电脑控制；音量条即 ZX500 硬件音量。\n• 上限决定电脑音量条拉满时的响度，默认 100（Sony 满刻度为 120）。\n• 修改上限后需重新进入 DAC 模式才生效。\n• 进入 DAC 后若电脑未识别，拔插一次 USB 线。\n• 切到 MTP 需重启生效。\n• 首次使用请在 KernelSU 里给本应用授予 root。</string>
+    <string name="btn_dac">USB DAC</string>
+    <string name="btn_bt">蓝牙 DAC</string>
+    <string name="btn_mtp">普通模式</string>
+    <string name="btn_pair">重新开放配对</string>
+    <string name="switching">正在切换至 %1$s…</string>
+    <string name="switch_error">切换失败</string>
+    <string name="bt_missing">未安装蓝牙接收器，请先运行 receiver/run.sh install。</string>
+    <string name="update_script">请同步更新 usb-dac.sh 控制脚本。</string>
+    <string name="radio_prompt">接收模式将暂时关闭系统蓝牙，断开已连接的耳机。退出后会重新开启系统蓝牙。</string>
+    <string name="pair_prompt">重新开放配对将断开当前音源，是否继续？</string>
+    <string name="state_play">播放中</string>
+    <string name="state_receive">正在接收音频</string>
+    <string name="bt_peer">蓝牙音源</string>
+    <string name="state_idle">已连接</string>
+    <string name="state_wait">等待连接</string>
+    <string name="state_paused">已暂停</string>
+    <string name="state_normal">本地播放</string>
+    <string name="state_error">不可用</string>
+    <string name="bt_hint">手机连接「ZX505 BT DAC」。接收时请关闭系统蓝牙。</string>
+    <string name="pair_open">新设备可配对 · ZX505 BT DAC</string>
+    <string name="pair_closed">仅已配对设备可连接</string>
+    <string name="usb_host">USB 主机</string>
+    <string name="usb_empty">等待 USB 主机</string>
+    <string name="bt_empty">等待手机连接</string>
+    <string name="normal_device">Walkman 播放器</string>
+    <string name="normal_hint">USB 和蓝牙接收已停止。可使用本机播放器或在系统 USB 设置中选择文件传输。</string>
+    <string name="metric_codec">编码</string>
+    <string name="metric_rate">采样率</string>
+    <string name="metric_bps">实际码率</string>
+    <string name="usb_details">24 位双声道  ·  %1$s  ·  漂移校正</string>
+    <string name="usb_hint">电脑选择 ZX500 USB-DAC 作为输出。未识别时，请重新插拔 USB 线。</string>
+    <string name="usb_settings">USB DAC 设置</string>
+    <string name="boot_usb">开机进入 USB DAC</string>
+    <string name="boot_normal">开机进入普通模式</string>
+    <string name="charge_title">充电保护</string>
+    <string name="charge_summary">充至 %1$d%% 暂停，降至 %2$d%% 恢复</string>
+    <string name="charge_off">100% · 不限制充电</string>
+    <string name="maxvol_hint">下次进入 USB DAC 模式时生效。</string>
+    <string name="maxvol_applied">上限已设为 %1$d，下次进入 USB DAC 生效</string>
+    <string name="info_bitrate">按最近收到的音频数据计算，断流后隐藏码率。</string>
 </resources>
